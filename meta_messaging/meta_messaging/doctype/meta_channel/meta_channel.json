@@ -1,0 +1,100 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-11-23 12:00:00.000000",
+ "description": "A Facebook Page whose Messenger conversations come into the CRM.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "platform",
+  "facebook_page",
+  "page_id",
+  "page_name",
+  "column_break_a",
+  "access_token",
+  "lead_owner"
+ ],
+ "fields": [
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "default": "Messenger",
+   "fieldname": "platform",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Platform",
+   "options": "Messenger",
+   "reqd": 1
+  },
+  {
+   "description": "Optional: the CRM's Facebook Page record (lead-ad sync). Its Page ID must match.",
+   "fieldname": "facebook_page",
+   "fieldtype": "Link",
+   "label": "CRM Facebook Page",
+   "options": "Facebook Page"
+  },
+  {
+   "fieldname": "page_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Page ID",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "page_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Page Name"
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "A Page access token with pages_messaging (a system user's token does not expire).",
+   "fieldname": "access_token",
+   "fieldtype": "Password",
+   "label": "Page Access Token",
+   "reqd": 1
+  },
+  {
+   "description": "Owner of leads created from this Page's conversations; notified of every new message on them.",
+   "fieldname": "lead_owner",
+   "fieldtype": "Link",
+   "label": "Lead Owner",
+   "options": "User"
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-23 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Meta Messaging",
+ "name": "Meta Channel",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Sales Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "page_name"
+}

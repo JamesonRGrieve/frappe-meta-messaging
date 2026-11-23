@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+from . import __version__ as _version
+
+app_name = "meta_messaging"
+app_title = "Meta Messaging"
+app_publisher = "Zephyrex Technologies Limited"
+app_description = (
+	"Facebook Messenger conversations in Frappe CRM: inbound messages on leads and deals, replies, read receipts"
+)
+app_email = "jameson@zephyrex.ca"
+app_license = "AGPL-3.0-or-later"
+app_version = _version
+
+required_apps = ["frappe", "crm"]
+
+# Communication's Messenger fields, the lead source, the notification type and the CRM form scripts.
+after_install = "meta_messaging.install.after_install"
+after_migrate = ["meta_messaging.install.after_migrate"]
+
+scheduler_events = {
+	# Events whose queued job was lost or failed get another go (up to inbound.MAX_ATTEMPTS).
+	"cron": {"*/5 * * * *": ["meta_messaging.inbound.retry_pending"]},
+	"daily": ["meta_messaging.inbound.purge_events"],
+}

@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Install and migrate (idempotent): Communication's Messenger fields, the Facebook Messenger lead
+source, the Messenger CRM notification type, settings defaults, and the CRM form scripts that add the
+Messenger button to leads and deals.
+
+The form scripts are owned by this app: each migrate rewrites them from ``crm_form_script.js``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+from meta_messaging.common import COMMUNICATION, CONVERSATION, DEAL, LEAD, LEAD_SOURCE, NOTIFICATION_TYPE, SETTINGS
+
+FORM_SCRIPT = "CRM Form Script"
+FORM_SCRIPT_SOURCE = Path(__file__).with_name("crm_form_script.js")
+FORM_SCRIPTS = {LEAD: "Meta Messaging: Lead", DEAL: "Meta Messaging: Deal"}
+
+CUSTOM_FIELDS = {
+	COMMUNICATION: [
+		{
+			"fieldname": "meta_message_id",
+			"fieldtype": "Data",
+			"label": "Meta Message ID",
+			"insert_after": "message_id",
+			"read_only": 1,
+			"unique": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": "meta_conversation",
+			"fieldtype": "Link",
+			"label": "Meta Conversation",
+			"options": CONVERSATION,
+			"insert_after": "meta_message_id",
+			"read_only": 1,
+			"search_index": 1,
+			"no_copy": 1,
+		},
+	]
+}
+
+
+def after_install() -> None:
+	ensure()
+
+
+def after_migrate() -> None:
+	ensure()
+
+
+def ensure() -> None:
+	create_custom_fields(CUSTOM_FIELDS, update=True)
+	ensure_lead_source()
+	ensure_notification_type()
+	ensure_settings()
+	ensure_form_scripts()
+
+
+def ensure_lead_source() -> None:
+	if not frappe.db.exists("CRM Lead Source", LEAD_SOURCE):
+		frappe.get_doc({"doctype": "CRM Lead Source", "source_name": LEAD_SOURCE}).insert(ignore_permissions=True)
+
+
+def ensure_notification_type() -> None:
+	options = (frappe.get_meta("CRM Notification").get_options("type") or "").split("\n")
+	if NOTIFICATION_TYPE not in options:
+		make_property_setter(
+			"CRM Notification",
+			"type",
+			"options",
+			"\n".join([*options, NOTIFICATION_TYPE]),
+			"Text",
+			validate_fields_for_doctype=False,
+		)
+
+
+def ensure_settings() -> None:
+	"""Fill any setting that was never saved with its default."""
+	settings = frappe.get_single(SETTINGS)
+	unset = [df for df in settings.meta.fields if df.default is not None and settings.get(df.fieldname) is None]
+	for df in unset:
+		settings.set(df.fieldname, df.default)
+	if unset:
+		settings.save(ignore_permissions=True)
+
+
+def form_script(doctype: str) -> str:
+	return FORM_SCRIPT_SOURCE.read_text().replace("__CLASS__", doctype.replace(" ", "")).replace("__DOCTYPE__", doctype)
+
+
+def ensure_form_scripts() -> None:
+	for doctype, name in FORM_SCRIPTS.items():
+		script = form_script(doctype)
+		if frappe.db.exists(FORM_SCRIPT, name):
+			doc = frappe.get_doc(FORM_SCRIPT, name)
+			if doc.script == script and doc.dt == doctype and doc.view == "Form":
+				continue
+			doc.update({"dt": doctype, "view": "Form", "script": script})
+			doc.save(ignore_permissions=True)
+		else:
+			frappe.get_doc(
+				{"doctype": FORM_SCRIPT, "name": name, "dt": doctype, "view": "Form", "enabled": 1, "script": script}
+			).insert(ignore_permissions=True)

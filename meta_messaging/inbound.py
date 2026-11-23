@@ -1,0 +1,366 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Stored webhook events → conversations, CRM leads and Communications.
+
+Each Meta Webhook Event is processed in one transaction: every message in it lands, or none does and
+the event is retried. A message is keyed by its Meta message id (``Communication.meta_message_id``,
+unique), so a retry, Meta's redelivery or the echo of our own send never adds it twice.
+
+- A message from a person: their conversation (made on first contact, with a new CRM Lead unless
+  Create Leads is off), a Received Chat Communication on the conversation's lead or deal, the
+  conversation marked unread, and a CRM notification to the lead or deal's owner and assignees.
+- An echo (the Page's own message): recorded as Sent unless it is already there (sent from the CRM).
+  Echoes of messages sent from Meta's own inbox are how those replies reach the timeline.
+- A read receipt: every Sent message in the conversation up to the watermark is marked Read.
+- Deliveries and every other event kind are acknowledged and not stored: Communication has no
+  "delivered" state, and the rest (postbacks, reactions, handovers) aren't handled yet."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import frappe
+from frappe import _
+from frappe.utils import add_days, add_to_date, escape_html, get_system_timezone, now_datetime
+
+from meta_messaging import render
+from meta_messaging.common import (
+	BYTES_PER_MB,
+	CHANNEL,
+	CHAT_MEDIUM,
+	COMMUNICATION,
+	CONVERSATION,
+	DEAL,
+	LEAD,
+	NOTIFICATION_TYPE,
+	PREVIEW_CHARS,
+	REALTIME_EVENT,
+	WEBHOOK_EVENT,
+	channel_token,
+	graph,
+	settings,
+)
+from meta_messaging.events import Attachment, DeliveryEvent, Event, MessageEvent, ReadEvent, parse_payload
+from meta_messaging.graph import DownloadTooLarge, GraphError
+
+MAX_ATTEMPTS = 5
+SAVEPOINT = "meta_messaging_event"
+RETRY_AFTER_MINUTES = 2
+DOWNLOADABLE = frozenset({"image", "audio", "video", "file"})
+UNKNOWN_NAME_PREFIX = "Messenger"
+UNKNOWN_NAME_ID_CHARS = 6
+ERROR_CHARS = 1000
+
+
+class UnknownPage(Exception):
+	pass
+
+
+def system_time(timestamp_ms: int) -> datetime:
+	"""A Meta timestamp (epoch ms) as the naive system-timezone datetime Frappe stores."""
+	zone = ZoneInfo(get_system_timezone())
+	return datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).astimezone(zone).replace(tzinfo=None)
+
+
+# ---------------------------------------------------------------- events
+
+
+def process_event(event_name: str) -> None:
+	"""Process one stored webhook event (queued by the webhook, retried by the scheduler). Everything
+	the event writes is undone to a savepoint if any part of it fails; the job runner (or
+	``retry_pending``) commits."""
+	event = frappe.get_doc(WEBHOOK_EVENT, event_name)
+	if event.status != "Pending":
+		return
+	attempts = (event.attempts or 0) + 1
+	frappe.db.savepoint(SAVEPOINT)
+	try:
+		for parsed in parse_payload(json.loads(event.payload)):
+			handle(parsed)
+	except Exception as error:
+		frappe.db.rollback(save_point=SAVEPOINT)
+		failed = attempts >= MAX_ATTEMPTS or isinstance(error, UnknownPage)
+		frappe.db.set_value(
+			WEBHOOK_EVENT,
+			event_name,
+			{
+				"attempts": attempts,
+				"status": "Failed" if failed else "Pending",
+				"error": f"{type(error).__name__}: {error}"[:ERROR_CHARS],
+			},
+			update_modified=False,
+		)
+		if failed:
+			frappe.log_error(
+				title=f"Meta Messaging: event {event_name} failed",
+				reference_doctype=WEBHOOK_EVENT,
+				reference_name=event_name,
+			)
+		return
+	frappe.db.set_value(
+		WEBHOOK_EVENT,
+		event_name,
+		{"attempts": attempts, "status": "Processed", "processed_at": now_datetime(), "error": None},
+		update_modified=False,
+	)
+
+
+def retry_pending() -> None:
+	"""Scheduler: events still Pending a couple of minutes after they arrived (a job lost or failed),
+	committed one by one."""
+	cutoff = add_to_date(now_datetime(), minutes=-RETRY_AFTER_MINUTES)
+	for name in frappe.get_all(
+		WEBHOOK_EVENT,
+		filters={"status": "Pending", "creation": ("<", cutoff)},
+		pluck="name",
+		order_by="creation asc",
+	):
+		process_event(name)
+		frappe.db.commit()
+
+
+def purge_events() -> None:
+	"""Scheduler: delete processed events past the keep period. Failed and pending ones stay."""
+	days = settings().keep_events_days
+	if not days:
+		return
+	frappe.db.delete(WEBHOOK_EVENT, {"status": "Processed", "creation": ("<", add_days(now_datetime(), -days))})
+
+
+def handle(event: Event) -> None:
+	if isinstance(event, MessageEvent):
+		record_message(channel_for(event.page_id), event)
+	elif isinstance(event, ReadEvent):
+		record_read(channel_for(event.page_id), event)
+	elif isinstance(event, DeliveryEvent):
+		return
+	# UnhandledEvent: acknowledged, nothing to store.
+
+
+def channel_for(page_id: str) -> str:
+	channel = frappe.db.get_value(CHANNEL, {"page_id": page_id, "enabled": 1}, "name")
+	if not channel:
+		raise UnknownPage(f"No enabled Meta Channel for Page {page_id}")
+	return channel
+
+
+# ---------------------------------------------------------------- conversations and leads
+
+
+def conversation_for(channel: str, psid: str) -> Any:
+	name = frappe.db.get_value(CONVERSATION, {"channel": channel, "participant_id": psid}, "name")
+	if name:
+		return frappe.get_doc(CONVERSATION, name)
+	conversation = frappe.get_doc(
+		{
+			"doctype": CONVERSATION,
+			"channel": channel,
+			"participant_id": psid,
+			"participant_name": participant_name(channel, psid),
+		}
+	)
+	conversation.flags.ignore_permissions = True
+	conversation.insert()
+	return conversation
+
+
+def participant_name(channel: str, psid: str) -> str:
+	profile = profile_for(channel, psid)
+	name = " ".join(part for part in (profile.get("first_name"), profile.get("last_name")) if part)
+	return name or f"{UNKNOWN_NAME_PREFIX} {psid[-UNKNOWN_NAME_ID_CHARS:]}"
+
+
+def profile_for(channel: str, psid: str) -> dict[str, str]:
+	if not settings().fetch_profiles:
+		return {}
+	try:
+		return graph().user_profile(psid, channel_token(channel))
+	except GraphError as error:
+		# Usually Business Asset User Profile Access not granted: the lead is created unnamed.
+		frappe.log_error(title="Meta Messaging: profile lookup failed", message=error.message)
+		return {}
+
+
+def ensure_lead(conversation: Any) -> None:
+	"""A new person gets a CRM Lead when Create Leads is on; otherwise the conversation waits unlinked."""
+	if conversation.reference_name or not settings().create_leads:
+		return
+	first, _sep, last = (conversation.participant_name or UNKNOWN_NAME_PREFIX).partition(" ")
+	lead = frappe.get_doc(
+		{
+			"doctype": LEAD,
+			"first_name": first,
+			"last_name": last or None,
+			"source": settings().lead_source or None,
+			"lead_owner": frappe.db.get_value(CHANNEL, conversation.channel, "lead_owner") or None,
+		}
+	)
+	lead.insert(ignore_permissions=True)
+	conversation.reference_doctype = LEAD
+	conversation.reference_name = lead.name
+	conversation.flags.ignore_permissions = True
+	conversation.save()
+
+
+# ---------------------------------------------------------------- messages
+
+
+def message_exists(mid: str) -> bool:
+	return bool(frappe.db.exists(COMMUNICATION, {"meta_message_id": mid}))
+
+
+def record_message(channel: str, event: MessageEvent) -> None:
+	if message_exists(event.mid):
+		return
+	conversation = conversation_for(channel, event.psid)
+	received = not event.is_echo
+	if received:
+		ensure_lead(conversation)
+	at = system_time(event.timestamp_ms)
+	communication = frappe.get_doc(
+		{
+			"doctype": COMMUNICATION,
+			"communication_type": "Communication",
+			"communication_medium": CHAT_MEDIUM,
+			"sent_or_received": "Received" if received else "Sent",
+			"subject": _("Messenger: {0}").format(conversation.participant_name),
+			"content": render.message_html(event.text, event.attachments),
+			"sender_full_name": conversation.participant_name if received else _("Page (Meta inbox)"),
+			"communication_date": at,
+			"delivery_status": None if received else "Sent",
+			"reference_doctype": conversation.reference_doctype or None,
+			"reference_name": conversation.reference_name or None,
+			"meta_message_id": event.mid,
+			"meta_conversation": conversation.name,
+		}
+	)
+	communication.insert(ignore_permissions=True)
+	if event.attachments:
+		urls = store_attachments(communication, event.attachments)
+		communication.db_set("content", render.message_html(event.text, event.attachments, urls), update_modified=False)
+
+	values: dict[str, Any] = {
+		"last_message_at": at,
+		"last_message_preview": (event.text or render.attachment_summary(event.attachments))[:PREVIEW_CHARS],
+	}
+	if received:
+		values.update({"last_inbound_at": at, "unread": 1})
+	frappe.db.set_value(CONVERSATION, conversation.name, values, update_modified=False)
+	if received:
+		notify(conversation, event.text or render.attachment_summary(event.attachments))
+	publish(conversation)
+
+
+def store_attachments(communication: Any, attachments: tuple[Attachment, ...]) -> tuple[str, ...]:
+	"""Copy each downloadable attachment into a private File on the Communication (Meta's URLs expire).
+	A failed copy leaves that attachment as a label and is logged; it never loses the message."""
+	config = settings()
+	limit = (config.max_attachment_mb or 0) * BYTES_PER_MB
+	urls: list[str] = []
+	for index, attachment in enumerate(attachments):
+		url = ""
+		if config.download_attachments and attachment.url and attachment.type in DOWNLOADABLE and limit:
+			try:
+				download = graph().download(attachment.url, limit)
+				file = frappe.get_doc(
+					{
+						"doctype": "File",
+						"file_name": f"messenger-{communication.name}-{index + 1}{extension(download.content_type)}",
+						"attached_to_doctype": COMMUNICATION,
+						"attached_to_name": communication.name,
+						"is_private": 1,
+						"content": download.content,
+					}
+				)
+				file.insert(ignore_permissions=True)
+				url = file.file_url
+			except (GraphError, DownloadTooLarge) as error:
+				frappe.log_error(title="Meta Messaging: attachment not copied", message=str(error))
+		urls.append(url)
+	return tuple(urls)
+
+
+def extension(content_type: str | None) -> str:
+	import mimetypes
+
+	guessed = mimetypes.guess_extension((content_type or "").split(";")[0].strip()) if content_type else None
+	return guessed or ""
+
+
+def record_read(channel: str, event: ReadEvent) -> None:
+	conversation = frappe.db.get_value(CONVERSATION, {"channel": channel, "participant_id": event.psid}, "name")
+	if not conversation:
+		return
+	read_at = system_time(event.watermark_ms)
+	frappe.db.set_value(
+		COMMUNICATION,
+		{
+			"meta_conversation": conversation,
+			"sent_or_received": "Sent",
+			"read_by_recipient": 0,
+			"communication_date": ("<=", read_at),
+		},
+		{"read_by_recipient": 1, "read_by_recipient_on": read_at, "delivery_status": "Read"},
+		update_modified=False,
+	)
+
+
+# ---------------------------------------------------------------- notifications
+
+
+def recipients_for(conversation: Any) -> list[str]:
+	if not conversation.reference_name:
+		return []
+	from crm.api.doc import get_assigned_users
+
+	owner_field = "lead_owner" if conversation.reference_doctype == LEAD else "deal_owner"
+	owner = frappe.db.get_value(conversation.reference_doctype, conversation.reference_name, owner_field)
+	users = [owner, *get_assigned_users(conversation.reference_doctype, conversation.reference_name)]
+	return list(dict.fromkeys(user for user in users if user))
+
+
+def notify(conversation: Any, text: str) -> None:
+	from crm.fcrm.doctype.crm_notification.crm_notification import notify_user
+
+	kind = (
+		_("lead")
+		if conversation.reference_doctype == LEAD
+		else _("deal")
+		if conversation.reference_doctype == DEAL
+		else ""
+	)
+	notification_text = (
+		'<div class="mb-2 leading-5 text-ink-gray-5">'
+		f'<span class="font-medium text-ink-gray-9">{escape_html(conversation.participant_name or "")}</span> '
+		f"<span>{escape_html(_('sent a Messenger message on {0}').format(kind))}</span> "
+		f'<span class="font-medium text-ink-gray-9">{escape_html(conversation.reference_name or "")}</span>'
+		"</div>"
+	)
+	for user in recipients_for(conversation):
+		notify_user(
+			{
+				"owner": "Administrator",
+				"assigned_to": user,
+				"notification_type": NOTIFICATION_TYPE,
+				"message": text[:PREVIEW_CHARS],
+				"notification_text": notification_text,
+				"reference_doctype": CONVERSATION,
+				"reference_docname": conversation.name,
+				"redirect_to_doctype": conversation.reference_doctype,
+				"redirect_to_docname": conversation.reference_name,
+			}
+		)
+
+
+def publish(conversation: Any) -> None:
+	frappe.publish_realtime(
+		REALTIME_EVENT,
+		{
+			"conversation": conversation.name,
+			"reference_doctype": conversation.reference_doctype,
+			"reference_name": conversation.reference_name,
+		},
+		after_commit=True,
+	)

@@ -1,0 +1,134 @@
+{
+ "actions": [],
+ "creation": "2026-11-23 12:00:00.000000",
+ "description": "The Meta app this site receives Messenger webhooks for, and how new conversations become CRM leads.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "webhook_url",
+  "app_section",
+  "app_secret",
+  "verify_token",
+  "api_version",
+  "leads_section",
+  "create_leads",
+  "lead_source",
+  "fetch_profiles",
+  "files_section",
+  "download_attachments",
+  "max_attachment_mb",
+  "keep_events_days"
+ ],
+ "fields": [
+  {
+   "default": "0",
+   "description": "Off: webhook events are acknowledged and dropped, and nothing can be sent.",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "webhook_url",
+   "fieldtype": "HTML",
+   "label": "Webhook URL",
+   "options": "<p>Callback URL for the Meta app's Messenger webhook: <code>https://&lt;this site&gt;/api/method/meta_messaging.webhook.receive</code>. Subscribe the Page to <code>messages</code>, <code>message_echoes</code>, <code>message_deliveries</code> and <code>message_reads</code>.</p>"
+  },
+  {
+   "fieldname": "app_section",
+   "fieldtype": "Section Break",
+   "label": "Meta App"
+  },
+  {
+   "description": "App Dashboard → App settings → Basic → App secret. Every webhook event is checked against it (X-Hub-Signature-256); without it every event is refused.",
+   "fieldname": "app_secret",
+   "fieldtype": "Password",
+   "label": "App Secret"
+  },
+  {
+   "description": "The Verify Token entered with the callback URL in the Meta app's webhook settings.",
+   "fieldname": "verify_token",
+   "fieldtype": "Password",
+   "label": "Webhook Verify Token"
+  },
+  {
+   "default": "v27.0",
+   "description": "Graph API version used for sends and profile lookups.",
+   "fieldname": "api_version",
+   "fieldtype": "Data",
+   "label": "Graph API Version",
+   "reqd": 1
+  },
+  {
+   "fieldname": "leads_section",
+   "fieldtype": "Section Break",
+   "label": "Leads"
+  },
+  {
+   "default": "1",
+   "description": "A message from someone with no conversation yet creates a CRM Lead for them. Off: the conversation waits in the Meta Conversation list for someone to link it.",
+   "fieldname": "create_leads",
+   "fieldtype": "Check",
+   "label": "Create Leads"
+  },
+  {
+   "default": "Facebook Messenger",
+   "fieldname": "lead_source",
+   "fieldtype": "Link",
+   "label": "Lead Source",
+   "options": "CRM Lead Source"
+  },
+  {
+   "default": "1",
+   "description": "Ask Meta for the person's first and last name. Needs Business Asset User Profile Access; without it leads are named \"Messenger <id>\".",
+   "fieldname": "fetch_profiles",
+   "fieldtype": "Check",
+   "label": "Fetch Names from Meta"
+  },
+  {
+   "fieldname": "files_section",
+   "fieldtype": "Section Break",
+   "label": "Files and Events"
+  },
+  {
+   "default": "1",
+   "description": "Copy received images, audio, video and files into the ERP (Meta's links expire).",
+   "fieldname": "download_attachments",
+   "fieldtype": "Check",
+   "label": "Download Attachments"
+  },
+  {
+   "default": "25",
+   "fieldname": "max_attachment_mb",
+   "fieldtype": "Int",
+   "label": "Largest Attachment (MB)",
+   "non_negative": 1
+  },
+  {
+   "default": "30",
+   "description": "Processed webhook events older than this are deleted. Failed ones are kept.",
+   "fieldname": "keep_events_days",
+   "fieldtype": "Int",
+   "label": "Keep Webhook Events (Days)",
+   "non_negative": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-23 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Meta Messaging",
+ "name": "Meta Messaging Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

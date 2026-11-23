@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[project]
+name = "meta_messaging"
+authors = [
+    { name = "Zephyrex Technologies Limited", email = "jameson@zephyrex.ca" }
+]
+description = "Facebook Messenger conversations in Frappe CRM: inbound messages on leads and deals, replies, delivery and read receipts"
+requires-python = ">=3.14,<3.15"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+dynamic = ["version"]
+dependencies = [
+    # "frappe~=16.0.0" # Installed and managed by bench.
+]
+
+[project.urls]
+Repository = "https://github.com/JamesonRGrieve/frappe-meta-messaging"
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[tool.bench.frappe-dependencies]
+frappe = ">=16.0.0,<17.0.0"
+
+# Pure-logic unit tests (no bench). Frappe-backed tests run with `bench run-tests --app meta_messaging`.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B"]
+ignore = ["E101", "W191"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "tab"
+
+# The pure modules (no Frappe import) are held to --strict; the Frappe side has no type stubs.
+[tool.mypy]
+strict = true
+files = ["meta_messaging/signature.py", "meta_messaging/events.py", "meta_messaging/window.py", "meta_messaging/render.py", "meta_messaging/graph.py"]
