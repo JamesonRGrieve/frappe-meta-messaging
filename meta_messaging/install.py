@@ -79,12 +79,18 @@ def ensure_notification_type() -> None:
 
 
 def ensure_settings() -> None:
-	"""Fill any setting that was never saved with its default."""
+	"""Fill any setting that was never saved with its default. The lead source has no doctype default: Frappe
+	saves every single with its defaults when an app is installed, before ``after_install`` has created the
+	Lead Source a default would link to."""
 	settings = frappe.get_single(SETTINGS)
 	unset = [df for df in settings.meta.fields if df.default is not None and settings.get(df.fieldname) is None]
 	for df in unset:
 		settings.set(df.fieldname, df.default)
-	if unset:
+	changed = bool(unset)
+	if not settings.lead_source:
+		settings.lead_source = LEAD_SOURCE
+		changed = True
+	if changed:
 		settings.save(ignore_permissions=True)
 
 

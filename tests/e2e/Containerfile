@@ -10,13 +10,18 @@ ARG CRM_REF
 ARG PAYMENTS_REF
 USER frappe
 WORKDIR /home/frappe/frappe-bench
-RUN git clone --quiet https://github.com/frappe/crm apps/crm \
-	&& git -C apps/crm checkout --quiet "${CRM_REF}" \
-	&& git clone --quiet https://github.com/frappe/payments apps/payments \
-	&& git -C apps/payments checkout --quiet "${PAYMENTS_REF}" \
+# The prod-parity image on the build runners already carries payments at the pin; the official one doesn't.
+RUN git init --quiet apps/crm \
+	&& git -C apps/crm fetch --quiet --depth 1 https://github.com/frappe/crm "${CRM_REF}" \
+	&& git -C apps/crm checkout --quiet FETCH_HEAD \
+	&& if [ ! -d apps/payments ]; then \
+		git clone --quiet https://github.com/frappe/payments apps/payments \
+		&& git -C apps/payments checkout --quiet "${PAYMENTS_REF}"; \
+	fi \
 	&& env/bin/pip install --quiet -e apps/crm -e apps/payments
-# Numeric owner: the v16.50 image's frappe user (uid 1000) is in the root group, with no group named frappe.
-COPY --chown=1000:0 crm_heat_tracking apps/crm_heat_tracking
+# Numeric owner (run.sh reads it from the image): the frappe user may have no group named frappe.
+ARG OWNER=1000:0
+COPY --chown=${OWNER} crm_heat_tracking apps/crm_heat_tracking
 RUN env/bin/pip install --quiet --no-deps -e apps/crm_heat_tracking
-COPY --chown=1000:0 meta_messaging apps/meta_messaging
+COPY --chown=${OWNER} meta_messaging apps/meta_messaging
 RUN env/bin/pip install --quiet --no-deps -e apps/meta_messaging

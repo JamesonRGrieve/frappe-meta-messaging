@@ -8,6 +8,7 @@ Meta's Graph API is replaced by a recording transport that answers with the docu
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from datetime import timedelta
@@ -27,6 +28,17 @@ APP_SECRET = "test-app-secret"
 VERIFY_TOKEN = "test-verify-token"
 PAGE_TOKEN = "test-page-token"
 SALES_USER = "meta-sales@example.com"
+# A 2x2 JPEG made with Pillow.
+TINY_JPEG = (
+	"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgy"
+	"PC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAID"
+	"ASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKB"
+	"kaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZ"
+	"mqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQF"
+	"BgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5"
+	"OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX"
+	"2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDkKKKK8U/TD//Z"
+)
 
 
 class Graph:
@@ -288,13 +300,21 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((received.sent_or_received, sent.sent_or_received), ("Received", "Sent"))
 		self.assertIn("answered in Meta", sent.content)
 
+	def image_event(self, url):
+		event = self.text_event(None)
+		event["message"] = {"mid": f"m_{new_id()}", "attachments": [{"type": "image", "payload": {"url": url}}]}
+		return event
+
+	def assert_processed(self, event_name):
+		status, error = frappe.db.get_value(common.WEBHOOK_EVENT, event_name, ["status", "error"])
+		self.assertEqual(status, "Processed", error)
+
 	def test_attachment_copied_to_a_private_file(self):
 		self.profile()
 		url = "https://scontent.example/photo.jpg"
-		self.graph.files[url] = Download(b"\xff\xd8\xff fake jpeg", "image/jpeg")
-		event = self.text_event(None)
-		event["message"] = {"mid": f"m_{new_id()}", "attachments": [{"type": "image", "payload": {"url": url}}]}
-		self.deliver(self.payload(event))
+		# A real JPEG: Frappe strips EXIF from uploaded JPEGs through PIL.
+		self.graph.files[url] = Download(base64.b64decode(TINY_JPEG), "image/jpeg")
+		self.assert_processed(self.deliver(self.payload(self.image_event(url))))
 		(message,) = self.messages(self.conversation().name)
 		(file,) = frappe.get_all(
 			"File",
@@ -303,6 +323,17 @@ class TestMetaMessaging(IntegrationTestCase):
 		)
 		self.assertTrue(file.is_private)
 		self.assertIn(file.file_url, message.content)
+
+	def test_unreadable_image_keeps_the_message_as_a_label(self):
+		self.profile()
+		url = "https://scontent.example/broken.jpg"
+		self.graph.files[url] = Download(b"\xff\xd8\xff not a jpeg", "image/jpeg")
+		self.assert_processed(self.deliver(self.payload(self.image_event(url))))
+		(message,) = self.messages(self.conversation().name)
+		self.assertFalse(
+			frappe.get_all("File", filters={"attached_to_doctype": "Communication", "attached_to_name": message.name})
+		)
+		self.assertIn("<p>[Image]</p>", message.content)
 
 	def test_unknown_page_fails_the_event_at_once(self):
 		payload = self.payload(self.text_event("lost"))

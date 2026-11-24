@@ -72,7 +72,7 @@
    "label": "Create Leads"
   },
   {
-   "default": "Facebook Messenger",
+   "description": "Set on install to \"Facebook Messenger\", which install creates.",
    "fieldname": "lead_source",
    "fieldtype": "Link",
    "label": "Lead Source",

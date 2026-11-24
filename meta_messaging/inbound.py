@@ -43,7 +43,7 @@ from meta_messaging.common import (
 	settings,
 )
 from meta_messaging.events import Attachment, DeliveryEvent, Event, MessageEvent, ReadEvent, parse_payload
-from meta_messaging.graph import DownloadTooLarge, GraphError
+from meta_messaging.graph import GraphError
 
 MAX_ATTEMPTS = 5
 SAVEPOINT = "meta_messaging_event"
@@ -276,8 +276,12 @@ def store_attachments(communication: Any, attachments: tuple[Attachment, ...]) -
 				)
 				file.insert(ignore_permissions=True)
 				url = file.file_url
-			except (GraphError, DownloadTooLarge) as error:
-				frappe.log_error(title="Meta Messaging: attachment not copied", message=str(error))
+			except Exception as error:
+				# Anything can go wrong here (Meta's CDN, the size limit, Frappe's EXIF stripping of an image
+				# PIL can't read): the attachment stays a label, the message is kept.
+				frappe.log_error(
+					title="Meta Messaging: attachment not copied", message=f"{type(error).__name__}: {error}"
+				)
 		urls.append(url)
 	return tuple(urls)
 

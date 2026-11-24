@@ -49,5 +49,8 @@ Pure logic: `uv run --no-project --python 3.14 --with pytest python -I -m pytest
 `uvx --python 3.14 --with types-requests mypy`. Lint: `uvx ruff format --check . && uvx ruff check .`.
 Frappe-backed (real DB): `tests/e2e/run.sh` builds a podman bench (ERPNext v16 image + CRM at production's pin +
 crm_heat_tracking from the sibling checkout + this app) and runs `bench run-tests` for this app and
-crm_heat_tracking, since both hook Communication. Run it on the build runner, never the desktop. Compile checks
+crm_heat_tracking, since both hook Communication. Run it on the build runner, never the desktop: there, set
+`IMAGE_DIRS` (the store's prod-parity ERPNext and MariaDB/Redis archives), `ERPNEXT_IMAGE` (the loaded parity
+image), `HOST_PORTS` (`--network=host`; the runners have no `/dev/net/tun`) and `E2E_STORE` (local `/tmp`, never
+NFS), pinned to the granted lanes (SOP *Build Runner Budget*). 24 + 8 tests green on 58137, 2026-11-24. Compile checks
 need Python 3.14: `ruff format` writes `except A, B:` (PEP 758).

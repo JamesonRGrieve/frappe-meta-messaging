@@ -8,6 +8,12 @@
 #
 # usage: tests/e2e/run.sh   (HEAT_REPO: where the crm_heat_tracking checkout is; CRM_REF: another Frappe CRM
 #                            commit; TEST_APPS: space-separated apps whose tests run)
+#
+# On a build runner (no /dev/net/tun, images archived in the shared store), set:
+#   IMAGE_DIRS     space-separated dirs of image archives to `podman load` first (their *.tar only)
+#   ERPNEXT_IMAGE  the loaded base image (the prod-parity one already carries frappe/payments)
+#   HOST_PORTS     "<mariadb port> <redis port>": run everything with --network=host on those ports
+#   E2E_STORE      the podman root (local disk or tmpfs: rootless podman can't use NFS)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,7 +27,7 @@ IMAGE="localhost/${PREFIX}:latest"
 SITE="mm.test"
 STATE="$(mktemp -d)"
 # The ERPNext version production runs: the pinned CRM commit needs ERPNext's Frappe CRM API from 16.50.
-ERPNEXT_IMAGE="docker.io/frappe/erpnext:v16.50.0"
+ERPNEXT_IMAGE="${ERPNEXT_IMAGE:-docker.io/frappe/erpnext:v16.50.0}"
 DB_IMAGE="docker.io/library/mariadb:11.8"
 REDIS_IMAGE="docker.io/library/redis:7-alpine"
 # The commits production runs (tofu-providers opentofu/zephyrex/svc_frappe_apps.tf). CRM must include
@@ -42,6 +48,24 @@ read -r -a TEST_APPS <<<"${TEST_APPS:-meta_messaging crm_heat_tracking}"
 STORE="${E2E_STORE:-${XDG_DATA_HOME:-$HOME/.local/share}/frappe-meta-messaging/e2e-podman}"
 RUN_ROOT="${XDG_RUNTIME_DIR:-/tmp}/mm-$(printf '%s' "$STORE" | sha256sum | cut -c1-12)"
 STORE_ARGS=(--root "$STORE/graph" --runroot "$RUN_ROOT/run" --tmpdir "$RUN_ROOT/tmp")
+read -r -a IMAGE_DIRS <<<"${IMAGE_DIRS:-}"
+read -r -a HOST_PORTS <<<"${HOST_PORTS:-}"
+if [ "${#HOST_PORTS[@]}" -eq 2 ]; then
+	NET_ARGS=(--network=host)
+	DB_HOST=127.0.0.1 DB_PORT="${HOST_PORTS[0]}" REDIS_URL="redis://127.0.0.1:${HOST_PORTS[1]}"
+	DB_ARGS=(--port="$DB_PORT" --bind-address=127.0.0.1)
+	REDIS_ARGS=(redis-server --port "${HOST_PORTS[1]}" --bind 127.0.0.1)
+	DB_ALIAS=() REDIS_ALIAS=()
+elif [ "${#HOST_PORTS[@]}" -eq 0 ]; then
+	NET_ARGS=(--network "$NETWORK")
+	DB_HOST=db DB_PORT=3306 REDIS_URL="redis://redis:6379"
+	DB_ARGS=()
+	REDIS_ARGS=()
+	DB_ALIAS=(--network-alias db) REDIS_ALIAS=(--network-alias redis)
+else
+	echo "HOST_PORTS takes two ports: mariadb and redis" >&2
+	exit 2
+fi
 
 podman() {
 	command podman "${STORE_ARGS[@]}" "$@"
@@ -62,7 +86,7 @@ copy_tree() {
 down() {
 	podman rm -f --volumes "$BENCH" "$REDIS" "$DB" >/dev/null 2>&1 || true
 	podman volume rm -f "$SITES" >/dev/null 2>&1 || true
-	podman network rm -f "$NETWORK" >/dev/null 2>&1 || true
+	[ "${#HOST_PORTS[@]}" -eq 2 ] || podman network rm -f "$NETWORK" >/dev/null 2>&1 || true
 	podman rmi -f "$IMAGE" >/dev/null 2>&1 || true
 	rm -rf "$STATE"
 }
@@ -70,33 +94,41 @@ trap down EXIT
 
 wait_for_db() {
 	for _ in $(seq "$DB_READY_ATTEMPTS"); do
-		podman exec "$DB" mariadb-admin ping -h 127.0.0.1 --protocol=tcp -uroot -p"$DB_ROOT_PASSWORD" --silent >/dev/null 2>&1 && return 0
+		podman exec "$DB" mariadb-admin ping -h 127.0.0.1 -P "$DB_PORT" --protocol=tcp -uroot -p"$DB_ROOT_PASSWORD" --silent >/dev/null 2>&1 && return 0
 		sleep "$DB_READY_INTERVAL_S"
 	done
 	echo "MariaDB never became ready" >&2
 	return 1
 }
 
+for dir in "${IMAGE_DIRS[@]}"; do
+	echo "== load $dir $(date -u +%T)"
+	for tar in "$dir"/*.tar; do podman load --quiet --input "$tar" >/dev/null; done
+done
+
 echo "== build $(date -u +%T)"
+# The base image's frappe user owns the copied apps (the parity image has no group named frappe).
+OWNER="$(podman run --rm --network=none --entrypoint sh "$ERPNEXT_IMAGE" -c 'echo "$(id -u):$(id -g)"')"
 copy_tree "$HEAT_REPO" "$STATE/context/crm_heat_tracking"
 copy_tree "$ROOT" "$STATE/context/meta_messaging"
-podman build --quiet --tag "$IMAGE" --build-arg ERPNEXT_IMAGE="$ERPNEXT_IMAGE" --build-arg CRM_REF="$CRM_REF" \
+podman build --quiet --network=host --tag "$IMAGE" --build-arg OWNER="$OWNER" --build-arg ERPNEXT_IMAGE="$ERPNEXT_IMAGE" --build-arg CRM_REF="$CRM_REF" \
 	--build-arg PAYMENTS_REF="$PAYMENTS_REF" \
 	--file "$ROOT/tests/e2e/Containerfile" "$STATE/context" >/dev/null
 
 echo "== up $(date -u +%T)"
-podman network create "$NETWORK" >/dev/null
+[ "${#HOST_PORTS[@]}" -eq 2 ] || podman network create "$NETWORK" >/dev/null
 podman volume create "$SITES" >/dev/null
-podman run -d --name "$DB" --network "$NETWORK" --network-alias db -e MARIADB_ROOT_PASSWORD="$DB_ROOT_PASSWORD" "$DB_IMAGE" \
-	--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --skip-character-set-client-handshake >/dev/null
-podman run -d --name "$REDIS" --network "$NETWORK" --network-alias redis "$REDIS_IMAGE" >/dev/null
-podman run -d --name "$BENCH" --network "$NETWORK" -v "$SITES:/home/frappe/frappe-bench/sites" "$IMAGE" sleep infinity >/dev/null
+podman run -d --name "$DB" "${NET_ARGS[@]}" "${DB_ALIAS[@]}" -e MARIADB_ROOT_PASSWORD="$DB_ROOT_PASSWORD" "$DB_IMAGE" \
+	--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --skip-character-set-client-handshake \
+	"${DB_ARGS[@]}" >/dev/null
+podman run -d --name "$REDIS" "${NET_ARGS[@]}" "${REDIS_ALIAS[@]}" "$REDIS_IMAGE" "${REDIS_ARGS[@]}" >/dev/null
+podman run -d --name "$BENCH" "${NET_ARGS[@]}" -v "$SITES:/home/frappe/frappe-bench/sites" --entrypoint sleep "$IMAGE" infinity >/dev/null
 printf '%s\n' frappe "${APPS[@]}" | podman exec -i "$BENCH" tee /home/frappe/frappe-bench/sites/apps.txt >/dev/null
-bench set-config -g db_host db
-bench set-config -gp db_port 3306
-bench set-config -g redis_cache redis://redis:6379
-bench set-config -g redis_queue redis://redis:6379
-bench set-config -g redis_socketio redis://redis:6379
+bench set-config -g db_host "$DB_HOST"
+bench set-config -gp db_port "$DB_PORT"
+bench set-config -g redis_cache "$REDIS_URL"
+bench set-config -g redis_queue "$REDIS_URL"
+bench set-config -g redis_socketio "$REDIS_URL"
 wait_for_db
 
 echo "== new-site $(date -u +%T)"
