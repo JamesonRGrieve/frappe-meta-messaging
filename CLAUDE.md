@@ -31,7 +31,7 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   werkzeug `Response` (plain text), which Frappe passes through.
 - `inbound.py`: one event per savepoint (all its messages land or none); idempotent by message id; leads,
   attachments, read receipts, CRM notifications (type `Messenger`, added by a Property Setter); `retry_pending`
-  every 5 min, `purge_events` daily.
+  every 5 min, `purge_events` daily; `retry_failed` behind the Failed event's Retry button (System Manager).
 - `outbound.py`: whitelisted `has_conversations`, `get_threads`, `send_message` for sales roles with access to the
   lead or deal. A send and its echo can race; whichever insert comes second finds the first.
 - `crm_form_script.js` → two `CRM Form Script` records (Lead, Deal) written by `install.py` on every migrate.

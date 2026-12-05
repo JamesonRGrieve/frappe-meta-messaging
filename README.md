@@ -18,7 +18,8 @@ Facebook Page, the conversation lands on a CRM lead, and your team reads and ans
 
 Webhook events are checked against your app secret (`X-Hub-Signature-256`), stored, and processed in the
 background. A message is never recorded twice, however often Meta delivers it. An event that fails is retried
-every 5 minutes, up to 5 times, then kept as Failed with its error.
+every 5 minutes, up to 5 times, then kept as Failed with its error. Once the cause is fixed (say, a disabled
+channel), a System Manager can press **Retry** on the Failed event.
 
 Instagram and WhatsApp are planned as further channels on the same model.
 

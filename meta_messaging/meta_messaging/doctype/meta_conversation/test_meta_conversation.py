@@ -384,6 +384,23 @@ class TestMetaMessaging(IntegrationTestCase):
 			frappe.db.get_value(common.WEBHOOK_EVENT, name, ["status", "attempts"]), ("Failed", inbound.MAX_ATTEMPTS)
 		)
 
+	def test_failed_event_retried_by_hand_once_its_cause_is_fixed(self):
+		frappe.db.set_value(common.CHANNEL, self.channel.name, "enabled", 0)
+		event = self.text_event("sent while disabled")
+		name = self.deliver(self.payload(event))
+		doc = frappe.get_doc(common.WEBHOOK_EVENT, name)
+		frappe.set_user(SALES_USER)
+		with self.assertRaises(frappe.PermissionError):
+			doc.retry()
+		frappe.set_user("Administrator")
+		frappe.db.set_value(common.CHANNEL, self.channel.name, "enabled", 1)
+		self.profile()
+		self.assertEqual(doc.retry(), "Processed")
+		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, name, "attempts"), 1)
+		self.assertTrue(frappe.db.exists(common.COMMUNICATION, {"meta_message_id": event["message"]["mid"]}))
+		with self.assertRaisesRegex(frappe.ValidationError, "Only a Failed event"):
+			doc.retry()
+
 	def test_owner_notified_of_a_new_message(self):
 		frappe.db.set_value(common.CHANNEL, self.channel.name, "lead_owner", SALES_USER)
 		self.profile()

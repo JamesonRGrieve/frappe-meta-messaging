@@ -121,6 +121,19 @@ def retry_pending() -> None:
 		frappe.db.commit()
 
 
+def retry_failed(event_name: str) -> str:
+	"""Put a Failed event back to Pending with a fresh attempt count and process it now (after its cause,
+	such as a disabled channel, is fixed). Returns the status it ends in; a retryable failure stays Pending
+	for ``retry_pending``."""
+	if frappe.db.get_value(WEBHOOK_EVENT, event_name, "status") != "Failed":
+		frappe.throw(_("Only a Failed event can be retried."))
+	frappe.db.set_value(
+		WEBHOOK_EVENT, event_name, {"status": "Pending", "attempts": 0, "error": None}, update_modified=False
+	)
+	process_event(event_name)
+	return frappe.db.get_value(WEBHOOK_EVENT, event_name, "status")
+
+
 def purge_events() -> None:
 	"""Scheduler: delete processed events past the keep period. Failed and pending ones stay."""
 	days = settings().keep_events_days
