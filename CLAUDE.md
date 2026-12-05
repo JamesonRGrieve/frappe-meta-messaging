@@ -45,7 +45,9 @@ has no delivered state). Postbacks, reactions and handovers are acknowledged and
 
 ## Testing
 
-Pure logic: `uv run --no-project --python 3.14 --with pytest python -I -m pytest`. Typecheck:
+Gate: `.githooks/pre-commit` runs format check, lint, `mypy --strict` and the pure tests, and CI
+(`.github/workflows/ci.yml`) runs the same script. Enable it once per checkout: `git config core.hooksPath .githooks`.
+Pure logic alone: `uv run --no-project --python 3.14 --with pytest python -I -m pytest`. Typecheck:
 `uvx --python 3.14 --with types-requests mypy`. Lint: `uvx ruff format --check . && uvx ruff check .`.
 Frappe-backed (real DB): `tests/e2e/run.sh` builds a podman bench (ERPNext v16 image + CRM at production's pin +
 crm_heat_tracking from the sibling checkout + this app) and runs `bench run-tests` for this app and

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Pre-commit gate (SOP Stack Standards → Python §12): format, lint, strict typecheck of the pure modules,
+# pure-logic tests. Frappe-backed tests are tests/e2e/run.sh on the build runner, not here.
+# Enable once per checkout: git config core.hooksPath .githooks
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+echo "pre-commit: ruff format --check"
+uvx ruff format --check .
+echo "pre-commit: ruff check"
+uvx ruff check .
+echo "pre-commit: mypy --strict (pure modules)"
+uvx --python 3.14 --with types-requests mypy
+echo "pre-commit: pytest (pure logic)"
+uv run --no-project --python 3.14 --with pytest --with pytest-xdist python -I -m pytest -q -n auto --dist loadscope
