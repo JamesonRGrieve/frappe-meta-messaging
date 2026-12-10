@@ -37,11 +37,11 @@ SITE=mm.test
 # fetched at depth 1 by its full commit id, installed --no-deps, and installed on the site before the app. Zephyrex
 # apps come from https://git.zephyrex.dev/Zephyrex/<repo>.git, at the commit prod runs (or the batch pins).
 DEPS=(
-	"crm https://github.com/frappe/crm.git f9a456282bb9854a44c950a16cf598656859d5c7"
+	"crm https://git.zephyrex.dev/Zephyrex/frappe-crm.git fcd12a39b9a279324005d6bd43c68e350c377403"
 )
 # The runtime requirements the app and its DEPS declare (pyproject dependencies), which their --no-deps installs
 # leave out: one exact pin per entry at the version prod's env runs, `name==x.y.z`. Frappe CRM needs twilio==8.5.0.
-RUNTIME_PIP=("twilio==8.5.0")
+RUNTIME_PIP=("twilio==8.5.0" "tldextract==5.4.0")
 # Packages only the tests need (fakes of outside services and the like), never the app's runtime dependencies: one
 # exact pin per entry, `name==x.y.z` (extras allowed, `name[extra]==x.y.z`), installed beside the test tools.
 TEST_PIP=()

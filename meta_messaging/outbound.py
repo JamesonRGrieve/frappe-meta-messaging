@@ -143,6 +143,11 @@ def send_message(conversation: str, text: str) -> dict[str, str]:
 	return {"message_id": result.message_id}
 
 
+def recorded(mid: str) -> str | None:
+	"""The Communication already holding this Meta message id (its echo), if any."""
+	return frappe.db.get_value(COMMUNICATION, {"meta_message_id": mid}, "name")
+
+
 def record_sent(conversation: Any, mid: str, text: str) -> None:
 	at = now_datetime()
 	user = frappe.session.user
@@ -151,7 +156,7 @@ def record_sent(conversation: Any, mid: str, text: str) -> None:
 		"sender_full_name": get_fullname(user),
 		"content": render.message_html(text, ()),
 	}
-	existing = frappe.db.get_value(COMMUNICATION, {"meta_message_id": mid}, "name")
+	existing = recorded(mid)
 	if existing:
 		# The echo landed first: claim it for the user who sent it.
 		frappe.db.set_value(COMMUNICATION, existing, values, update_modified=False)

@@ -12,6 +12,7 @@ import base64
 import json
 import secrets
 from datetime import timedelta
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -28,6 +29,8 @@ APP_SECRET = "test-app-secret"
 VERIFY_TOKEN = "test-verify-token"
 PAGE_TOKEN = "test-page-token"
 SALES_USER = "meta-sales@example.com"
+# A Sales User whose User Permission limits them to one lead (set per test).
+LIMITED_USER = "meta-limited@example.com"
 # A 2x2 JPEG made with Pillow.
 TINY_JPEG = (
 	"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgy"
@@ -86,12 +89,13 @@ class TestMetaMessaging(IntegrationTestCase):
 			}
 		)
 		settings.save(ignore_permissions=True)
-		if not frappe.db.exists("User", SALES_USER):
-			user = frappe.get_doc(
-				{"doctype": "User", "email": SALES_USER, "first_name": "Meta Sales", "send_welcome_email": 0}
-			)
-			user.insert(ignore_permissions=True)
-			user.add_roles("Sales User")
+		for email, first_name in ((SALES_USER, "Meta Sales"), (LIMITED_USER, "Meta Limited")):
+			if not frappe.db.exists("User", email):
+				user = frappe.get_doc(
+					{"doctype": "User", "email": email, "first_name": first_name, "send_welcome_email": 0}
+				)
+				user.insert(ignore_permissions=True)
+				user.add_roles("Sales User")
 
 	def setUp(self):
 		self.graph = Graph()
@@ -194,7 +198,9 @@ class TestMetaMessaging(IntegrationTestCase):
 			)
 		self.assertEqual(
 			frappe.db.get_value(
-				"Property Setter", {"doc_type": "CRM Notification", "field_name": "type", "property": "options"}, "module"
+				"Property Setter",
+				{"doc_type": "CRM Notification", "field_name": "type", "property": "options"},
+				"module",
 			),
 			install.MODULE,
 		)
@@ -211,7 +217,9 @@ class TestMetaMessaging(IntegrationTestCase):
 		lead_script = install.FORM_SCRIPTS[common.LEAD]
 		frappe.db.set_value("CRM Form Script", lead_script, "script", "// edited")
 		install.after_install()
-		self.assertEqual(frappe.db.get_value("CRM Form Script", lead_script, "script"), install.form_script(common.LEAD))
+		self.assertEqual(
+			frappe.db.get_value("CRM Form Script", lead_script, "script"), install.form_script(common.LEAD)
+		)
 
 	# ------------------------------------------------------------ webhook
 
@@ -555,3 +563,285 @@ class TestMetaMessaging(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		with self.assertRaises(frappe.ValidationError):
 			outbound.get_threads("ToDo", "anything")
+
+	def limit_to(self, lead):
+		"""LIMITED_USER may read and write only this lead."""
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": LIMITED_USER, "allow": "CRM Lead", "for_value": lead}
+		).insert(ignore_permissions=True)
+
+	def test_sales_user_without_access_to_the_lead_is_refused(self):
+		conversation = self.start_conversation()
+		other = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Someone Else"}).insert(ignore_permissions=True)
+		self.limit_to(other.name)
+		frappe.set_user(LIMITED_USER)
+		with self.assertRaises(frappe.PermissionError):
+			outbound.has_conversations("CRM Lead", conversation.reference_name)
+		with self.assertRaises(frappe.PermissionError):
+			outbound.send_message(conversation.name, "not mine")
+		self.assertFalse(outbound.has_conversations("CRM Lead", other.name))
+		# Relinking a conversation to a lead the user can't write is refused by the conversation itself.
+		mine = frappe.get_doc(common.CONVERSATION, conversation.name)
+		mine.reference_name = conversation.reference_name
+		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted to link"):
+			mine.validate()
+
+	def test_send_refusals_before_meta_is_called(self):
+		conversation = self.start_conversation()
+		with self.assertRaisesRegex(frappe.ValidationError, "Write a message first"):
+			outbound.send_message(conversation.name, "   ")
+		frappe.db.set_single_value(common.SETTINGS, "enabled", 0)
+		frappe.clear_cache(doctype=common.SETTINGS)
+		try:
+			with self.assertRaisesRegex(frappe.ValidationError, "turned off"):
+				outbound.send_message(conversation.name, "hello")
+		finally:
+			frappe.db.set_single_value(common.SETTINGS, "enabled", 1)
+			frappe.clear_cache(doctype=common.SETTINGS)
+		frappe.db.set_single_value(common.SETTINGS, "create_leads", 0)
+		frappe.clear_cache(doctype=common.SETTINGS)
+		try:
+			self.profile()
+			self.deliver(self.payload(self.text_event("unlinked", psid=new_id())))
+		finally:
+			frappe.db.set_single_value(common.SETTINGS, "create_leads", 1)
+			frappe.clear_cache(doctype=common.SETTINGS)
+		unlinked = frappe.get_last_doc(common.CONVERSATION, filters={"channel": self.channel.name})
+		self.assertFalse(unlinked.reference_name)
+		with self.assertRaisesRegex(frappe.ValidationError, "Link this conversation"):
+			outbound.send_message(unlinked.name, "hello")
+		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
+
+	def test_reply_wins_a_race_with_its_echo_at_insert(self):
+		"""The echo commits between the reply's lookup and its insert: the unique id turns the insert into
+		an update of the echo."""
+		conversation = self.start_conversation()
+		echo = {
+			"sender": {"id": self.page_id},
+			"recipient": {"id": self.psid},
+			"timestamp": ms(now_datetime()),
+			"message": {"is_echo": True, "mid": "m_late_race", "text": "race"},
+		}
+		self.deliver(self.payload(echo))
+		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_late_race"}))
+		with patch.object(outbound, "recorded", return_value=None):
+			outbound.send_message(conversation.name, "race")
+		sent = [m for m in self.messages(conversation.name) if m.meta_message_id == "m_late_race"]
+		self.assertEqual([m.sender for m in sent], ["Administrator"])
+
+	def test_deal_without_a_lead_and_threads_already_read(self):
+		deal = frappe.get_doc({"doctype": "CRM Deal", "organization_name": "Meta Leadless Org"}).insert(
+			ignore_permissions=True
+		)
+		self.assertFalse(outbound.has_conversations("CRM Deal", deal.name))
+		conversation = self.start_conversation()
+		outbound.get_threads("CRM Lead", conversation.reference_name)
+		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
+		self.assertEqual(thread["name"], conversation.name)
+
+	def test_deal_owner_notified_after_relinking(self):
+		conversation = self.start_conversation()
+		deal = frappe.get_doc(
+			{
+				"doctype": "CRM Deal",
+				"lead": conversation.reference_name,
+				"organization_name": "Meta Owner Org",
+				"deal_owner": SALES_USER,
+			}
+		).insert(ignore_permissions=True)
+		conversation.reference_doctype = "CRM Deal"
+		conversation.reference_name = deal.name
+		conversation.save()
+		conversation.save()  # no relink: nothing moves
+		self.deliver(self.payload(self.text_event("about the deal")))
+		self.assertTrue(
+			frappe.db.exists(
+				"CRM Notification",
+				{"to_user": SALES_USER, "type": common.NOTIFICATION_TYPE, "notification_type_doc": conversation.name},
+			)
+		)
+
+	# ------------------------------------------------------------ events and scheduler
+
+	def test_processed_event_is_left_alone(self):
+		self.profile()
+		name = self.deliver(self.payload(self.text_event("once only")))
+		inbound.process_event(name)
+		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, name, ["status", "attempts"]), ("Processed", 1))
+
+	def store(self, payload, status="Pending", days_old=0):
+		event = frappe.get_doc(
+			{"doctype": common.WEBHOOK_EVENT, "payload": json.dumps(payload), "status": status}
+		).insert(ignore_permissions=True)
+		if days_old:
+			frappe.db.set_value(
+				common.WEBHOOK_EVENT,
+				event.name,
+				"creation",
+				now_datetime() - timedelta(days=days_old),
+				update_modified=False,
+			)
+		return event.name
+
+	def test_retry_pending_takes_only_events_left_pending(self):
+		self.profile()
+		stale = self.store(self.payload(self.text_event("lost job")), days_old=1)
+		fresh = self.store(self.payload(self.text_event("job still queued", psid=new_id())))
+		inbound.retry_pending()
+		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, stale, "status"), "Processed")
+		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, fresh, "status"), "Pending")
+
+	def test_purge_keeps_failed_pending_and_recent_events(self):
+		empty = {"object": "page", "entry": []}
+		old_done = self.store(empty, status="Processed", days_old=40)
+		old_failed = self.store(empty, status="Failed", days_old=40)
+		new_done = self.store(empty, status="Processed")
+		frappe.db.set_single_value(common.SETTINGS, "keep_events_days", 0)
+		frappe.clear_cache(doctype=common.SETTINGS)
+		try:
+			inbound.purge_events()
+			self.assertTrue(frappe.db.exists(common.WEBHOOK_EVENT, old_done))
+		finally:
+			frappe.db.set_single_value(common.SETTINGS, "keep_events_days", 30)
+			frappe.clear_cache(doctype=common.SETTINGS)
+		inbound.purge_events()
+		self.assertFalse(frappe.db.exists(common.WEBHOOK_EVENT, old_done))
+		self.assertTrue(frappe.db.exists(common.WEBHOOK_EVENT, old_failed))
+		self.assertTrue(frappe.db.exists(common.WEBHOOK_EVENT, new_done))
+
+	def test_deliveries_postbacks_and_strangers_reads_store_nothing(self):
+		at = ms(now_datetime())
+		events = [
+			{
+				"sender": {"id": self.psid},
+				"recipient": {"id": self.page_id},
+				"timestamp": at,
+				"delivery": {"watermark": at},
+			},
+			{
+				"sender": {"id": self.psid},
+				"recipient": {"id": self.page_id},
+				"timestamp": at,
+				"postback": {"title": "Start", "payload": "GET_STARTED"},
+			},
+			{"sender": {"id": new_id()}, "recipient": {"id": self.page_id}, "timestamp": at, "read": {"watermark": at}},
+		]
+		self.assert_processed(self.deliver(self.payload(*events)))
+		self.assertIsNone(self.conversation())
+
+	def test_profile_not_asked_for_when_lookups_are_off(self):
+		frappe.db.set_single_value(common.SETTINGS, "fetch_profiles", 0)
+		frappe.clear_cache(doctype=common.SETTINGS)
+		try:
+			self.deliver(self.payload(self.text_event("no lookup")))
+		finally:
+			frappe.db.set_single_value(common.SETTINGS, "fetch_profiles", 1)
+			frappe.clear_cache(doctype=common.SETTINGS)
+		self.assertEqual(self.graph.calls, [])
+		self.assertEqual(self.conversation().participant_name, f"Messenger {self.psid[-6:]}")
+
+	def test_attachments_left_as_labels_when_not_copied(self):
+		self.profile()
+		event = self.text_event(None)
+		event["message"] = {
+			"mid": f"m_{new_id()}",
+			"attachments": [
+				{"type": "sticker", "payload": {"sticker_id": 369239263222822}},
+				{"type": "file", "payload": {}},
+			],
+		}
+		self.assert_processed(self.deliver(self.payload(event)))
+		frappe.db.set_single_value(common.SETTINGS, "download_attachments", 0)
+		frappe.clear_cache(doctype=common.SETTINGS)
+		try:
+			self.assert_processed(self.deliver(self.payload(self.image_event("https://scontent.example/off.jpg"))))
+		finally:
+			frappe.db.set_single_value(common.SETTINGS, "download_attachments", 1)
+			frappe.clear_cache(doctype=common.SETTINGS)
+		names = [m.name for m in self.messages(self.conversation().name)]
+		self.assertEqual(len(names), 2)
+		self.assertFalse(
+			frappe.get_all("File", filters={"attached_to_doctype": "Communication", "attached_to_name": ("in", names)})
+		)
+
+	def test_file_extension_from_content_type(self):
+		self.assertEqual(inbound.extension("image/jpeg; charset=binary"), ".jpg")
+		self.assertEqual(inbound.extension(None), "")
+		self.assertEqual(inbound.extension("application/x-meta-unknown"), "")
+
+	# ------------------------------------------------------------ webhook, settings and channels
+
+	def test_event_acknowledged_but_not_stored_while_turned_off(self):
+		body = json.dumps(self.payload(self.text_event("while off"))).encode()
+		before = frappe.db.count(common.WEBHOOK_EVENT)
+		frappe.db.set_single_value(common.SETTINGS, "enabled", 0)
+		frappe.clear_cache(doctype=common.SETTINGS)
+		try:
+			response = self.call_webhook("POST", body, {webhook.SIGNATURE_HEADER: expected_signature(APP_SECRET, body)})
+		finally:
+			frappe.db.set_single_value(common.SETTINGS, "enabled", 1)
+			frappe.clear_cache(doctype=common.SETTINGS)
+		self.assertEqual((response.status_code, response.get_data(as_text=True)), (200, webhook.ACK_BODY))
+		self.assertEqual(frappe.db.count(common.WEBHOOK_EVENT), before)
+
+	def test_live_graph_client_uses_the_configured_version(self):
+		common.set_graph_client(None)
+		client = common.graph()
+		self.assertIsInstance(client, GraphClient)
+		self.assertEqual(client.api_version, frappe.get_single(common.SETTINGS).api_version)
+
+	def test_channel_without_a_token_is_refused(self):
+		frappe.db.set_value(common.CHANNEL, self.channel.name, "access_token", None)
+		frappe.db.delete("__Auth", {"doctype": common.CHANNEL, "name": self.channel.name})
+		with self.assertRaisesRegex(frappe.ValidationError, "has no Page access token"):
+			common.channel_token(self.channel.name)
+
+	def test_settings_refuse_a_malformed_api_version(self):
+		settings = frappe.get_doc(common.SETTINGS)
+		settings.api_version = "27"
+		with self.assertRaisesRegex(frappe.ValidationError, "looks like v27.0"):
+			settings.save(ignore_permissions=True)
+
+	def test_install_refills_what_was_removed(self):
+		frappe.db.set_single_value(common.SETTINGS, "lead_source", None)
+		frappe.db.delete("Singles", {"doctype": common.SETTINGS, "field": "max_attachment_mb"})
+		frappe.db.delete("CRM Lead Source", {"name": common.LEAD_SOURCE})
+		frappe.db.delete("Property Setter", {"doc_type": "CRM Notification", "field_name": "type"})
+		frappe.clear_cache(doctype="CRM Notification")
+		frappe.clear_cache(doctype=common.SETTINGS)
+		install.ensure()
+		frappe.clear_cache(doctype=common.SETTINGS)
+		settings = frappe.get_single(common.SETTINGS)
+		self.assertEqual((settings.lead_source, settings.max_attachment_mb), (common.LEAD_SOURCE, 25))
+		self.assertTrue(frappe.db.exists("CRM Lead Source", common.LEAD_SOURCE))
+		self.assertIn(common.NOTIFICATION_TYPE, frappe.get_meta("CRM Notification").get_options("type"))
+		self.assertEqual(
+			frappe.db.get_value("Property Setter", {"doc_type": "CRM Notification", "field_name": "type"}, "module"),
+			install.MODULE,
+		)
+
+	def test_channel_takes_its_page_from_crm_facebook_page(self):
+		page_id = new_id()
+		frappe.get_doc({"doctype": "Facebook Page", "id": page_id, "page_name": "CRM's Page"}).insert(
+			ignore_permissions=True
+		)
+		channel = frappe.get_doc(
+			{"doctype": common.CHANNEL, "facebook_page": page_id, "access_token": PAGE_TOKEN}
+		).insert(ignore_permissions=True)
+		self.assertEqual((channel.page_id, channel.page_name), (page_id, "CRM's Page"))
+		named = frappe.get_doc(
+			{"doctype": common.CHANNEL, "facebook_page": page_id, "page_id": page_id, "page_name": "Ours"}
+		)
+		named.validate()
+		self.assertEqual(named.page_name, "Ours")
+		mismatched = frappe.get_doc({"doctype": common.CHANNEL, "facebook_page": page_id, "page_id": new_id()})
+		with self.assertRaisesRegex(frappe.ValidationError, "doesn't match the CRM Facebook Page"):
+			mismatched.validate()
+		with self.assertRaisesRegex(frappe.ValidationError, "numeric ID"):
+			frappe.get_doc({"doctype": common.CHANNEL, "page_id": "my-page"}).validate()
+
+	def test_conversation_needs_both_halves_of_its_link(self):
+		conversation = self.start_conversation()
+		conversation.reference_name = None
+		with self.assertRaisesRegex(frappe.ValidationError, "Choose both"):
+			conversation.save()

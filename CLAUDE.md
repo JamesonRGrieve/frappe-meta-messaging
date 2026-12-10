@@ -45,14 +45,12 @@ has no delivered state). Postbacks, reactions and handovers are acknowledged and
 
 ## Testing
 
-Gate: `.githooks/pre-commit` runs format check, lint, `mypy --strict` and the pure tests, and CI
-(`.github/workflows/ci.yml`) runs the same script. Enable it once per checkout: `git config core.hooksPath .githooks`.
-Pure logic alone: `uv run --no-project --python 3.14 --with pytest python -I -m pytest`. Typecheck:
-`uvx --python 3.14 --with types-requests mypy`. Lint: `uvx ruff format --check . && uvx ruff check .`.
-Frappe-backed (real DB): `tests/e2e/run.sh` builds a podman bench (ERPNext v16 image + CRM at production's pin +
-crm_heat_tracking from the sibling checkout + this app) and runs `bench run-tests` for this app and
-crm_heat_tracking, since both hook Communication. Run it on the build runner, never the desktop: there, set
-`IMAGE_DIRS` (the store's prod-parity ERPNext and MariaDB/Redis archives), `ERPNEXT_IMAGE` (the loaded parity
-image), `HOST_PORTS` (`--network=host`; the runners have no `/dev/net/tun`) and `E2E_STORE` (local `/tmp`, never
-NFS), pinned to the granted lanes (SOP *Build Runner Budget*). 24 + 8 tests green on 58137, 2026-11-24. Compile checks
-need Python 3.14: `ruff format` writes `except A, B:` (PEP 758).
+The gate is `tools/ci.sh`, the *Frappe App Testing Standard*'s reference script (from frappe-new-home-warranty
+6f47456; change only its knob block, propose anything else to Frappe Development Manager). It lints, builds a
+throwaway bench at prod's frappe/erpnext/payments pins plus Frappe CRM (the Zephyrex fork, `DEPS`), installs,
+migrates twice, runs the site tests (`meta_messaging/**/test_*.py`) and the pure suite (`tests/`) with 100% line and
+branch coverage, then uninstalls. Forgejo runs it from `.forgejo/workflows/ci.yml`; on a build runner,
+`tools/runner-ci.sh <sha> <result dir>` runs it in place under a Chief of Staff GO. Never on the desktop: no tests,
+lint or formatter there, and commits go in with `--no-verify`. Meta's Graph API is always a fake transport
+(`common.set_graph_client`). Typecheck (pure modules, not in the gate): `uvx --python 3.14 --with types-requests mypy`.
+Compile checks need Python 3.14: `ruff format` writes `except A, B:` (PEP 758).
