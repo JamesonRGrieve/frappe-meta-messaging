@@ -2,7 +2,9 @@
 """The Graph client against a recording transport that answers with the documented response shapes."""
 
 import pytest
+import requests
 
+from meta_messaging import graph
 from meta_messaging.graph import DEFAULT_API_VERSION, Download, GraphClient, GraphError, Response, SendResult
 
 PAGE = "106708345432"
@@ -95,3 +97,86 @@ def test_download_goes_through_the_downloader():
 
 	assert GraphClient(downloader=downloader).download("https://cdn/x.png", 10) == Download(b"png", "image/png")
 	assert seen == [("https://cdn/x.png", 10)]
+
+
+def test_profile_that_is_not_an_object_is_empty():
+	assert GraphClient(transport=Recorder(Response(200, None))).user_profile(PSID, TOKEN) == {}
+
+
+# The real transports, against a stand-in for requests: Meta is never called.
+
+
+class FakeReply:
+	def __init__(self, status=200, body=b"", json_body=None, headers=None, error=None):
+		self.status_code = status
+		self.body = body
+		self.json_body = json_body
+		self.headers = headers or {}
+		self.error = error
+
+	def json(self):
+		if self.json_body is None:
+			raise ValueError("not JSON")
+		return self.json_body
+
+	def raise_for_status(self):
+		if self.error:
+			raise self.error
+
+	def iter_content(self, size):
+		assert size == graph.DOWNLOAD_CHUNK_BYTES
+		yield from (self.body[i : i + 2] for i in range(0, len(self.body), 2))
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *exc):
+		return False
+
+
+def test_requests_transport_sends_json_and_parses_the_reply(monkeypatch):
+	seen = []
+
+	def request(method, url, params, json, timeout):
+		seen.append((method, url, params, json, timeout))
+		return FakeReply(200, json_body={"message_id": "m"})
+
+	monkeypatch.setattr(requests, "request", request)
+	reply = graph.requests_transport("POST", "https://graph/x", {"access_token": TOKEN}, {"a": 1}, 5)
+	assert reply == Response(200, {"message_id": "m"})
+	assert seen == [("POST", "https://graph/x", {"access_token": TOKEN}, {"a": 1}, 5)]
+
+
+def test_requests_transport_reply_without_json(monkeypatch):
+	monkeypatch.setattr(requests, "request", lambda *args, **kwargs: FakeReply(502))
+	assert graph.requests_transport("GET", "https://graph/x", {}, None, 5) == Response(502, None)
+
+
+def test_requests_transport_failure_hides_the_token(monkeypatch):
+	def request(*args, **kwargs):
+		raise requests.ConnectionError(f"https://graph/x?access_token={TOKEN}")
+
+	monkeypatch.setattr(requests, "request", request)
+	with pytest.raises(GraphError) as raised:
+		graph.requests_transport("GET", "https://graph/x", {"access_token": TOKEN}, None, 5)
+	assert "ConnectionError" in str(raised.value)
+	assert TOKEN not in str(raised.value)
+
+
+def test_requests_downloader_streams_within_the_limit(monkeypatch):
+	reply = FakeReply(body=b"abcde", headers={"Content-Type": "image/png"})
+	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: reply)
+	assert graph.requests_downloader("https://cdn/x.png", 5, 5) == Download(b"abcde", "image/png")
+
+
+def test_requests_downloader_stops_past_the_limit(monkeypatch):
+	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: FakeReply(body=b"abcdef"))
+	with pytest.raises(graph.DownloadTooLarge):
+		graph.requests_downloader("https://cdn/x.png", 3, 5)
+
+
+def test_requests_downloader_http_error_is_a_graph_error(monkeypatch):
+	reply = FakeReply(404, error=requests.HTTPError("404 for https://cdn/x.png?sig=secret"))
+	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: reply)
+	with pytest.raises(GraphError, match=r"Could not download the attachment \(HTTPError\)"):
+		graph.requests_downloader("https://cdn/x.png", 3, 5)

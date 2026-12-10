@@ -152,7 +152,8 @@ def record_sent(conversation: Any, mid: str, text: str) -> None:
 	at = now_datetime()
 	user = frappe.session.user
 	values = {
-		"sender": user,
+		# Communication stores the sender as an address (Administrator's is its email), on insert and on a claimed echo.
+		"sender": frappe.db.get_value("User", user, "email") or user,
 		"sender_full_name": get_fullname(user),
 		"content": render.message_html(text, ()),
 	}

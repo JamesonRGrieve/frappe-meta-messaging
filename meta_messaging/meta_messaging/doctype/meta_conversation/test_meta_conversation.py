@@ -23,13 +23,14 @@ from werkzeug.wrappers import Request
 
 from meta_messaging import common, inbound, install, outbound, webhook
 from meta_messaging.graph import Download, GraphClient, Response
+from meta_messaging.meta_messaging.doctype.meta_conversation import meta_conversation
 from meta_messaging.signature import expected_signature
 
 APP_SECRET = "test-app-secret"
 VERIFY_TOKEN = "test-verify-token"
 PAGE_TOKEN = "test-page-token"
 SALES_USER = "meta-sales@example.com"
-# A Sales User whose User Permission limits them to one lead (set per test).
+# A Sales User who neither owns nor is assigned any lead the tests make, so CRM gives them no access to them.
 LIMITED_USER = "meta-limited@example.com"
 # A 2x2 JPEG made with Pillow.
 TINY_JPEG = (
@@ -90,12 +91,11 @@ class TestMetaMessaging(IntegrationTestCase):
 		)
 		settings.save(ignore_permissions=True)
 		for email, first_name in ((SALES_USER, "Meta Sales"), (LIMITED_USER, "Meta Limited")):
-			if not frappe.db.exists("User", email):
-				user = frappe.get_doc(
-					{"doctype": "User", "email": email, "first_name": first_name, "send_welcome_email": 0}
-				)
-				user.insert(ignore_permissions=True)
-				user.add_roles("Sales User")
+			user = frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": first_name, "send_welcome_email": 0}
+			).insert(ignore_permissions=True, ignore_if_duplicate=True)
+			user.add_roles("Sales User")
+		cls.admin_address = frappe.db.get_value("User", "Administrator", "email")
 
 	def setUp(self):
 		self.graph = Graph()
@@ -474,7 +474,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		sent = self.messages(conversation.name)[-1]
 		self.assertEqual(
 			(sent.sent_or_received, sent.meta_message_id, sent.sender, sent.delivery_status),
-			("Sent", "m_reply_1", "Administrator", "Sent"),
+			("Sent", "m_reply_1", self.admin_address, "Sent"),
 		)
 
 		# Its echo arrives later and adds nothing.
@@ -500,7 +500,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		outbound.send_message(conversation.name, "race")
 		sent = [m for m in self.messages(conversation.name) if m.meta_message_id == "m_race"]
 		self.assertEqual(len(sent), 1)
-		self.assertEqual(sent[0].sender, "Administrator")
+		self.assertEqual(sent[0].sender, self.admin_address)
 
 	def test_reply_refused_after_24_hours_without_calling_meta(self):
 		conversation = self.start_conversation(minutes_ago=24 * 60 + 1)
@@ -564,22 +564,13 @@ class TestMetaMessaging(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			outbound.get_threads("ToDo", "anything")
 
-	def limit_to(self, lead):
-		"""LIMITED_USER may read and write only this lead."""
-		frappe.get_doc(
-			{"doctype": "User Permission", "user": LIMITED_USER, "allow": "CRM Lead", "for_value": lead}
-		).insert(ignore_permissions=True)
-
 	def test_sales_user_without_access_to_the_lead_is_refused(self):
 		conversation = self.start_conversation()
-		other = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Someone Else"}).insert(ignore_permissions=True)
-		self.limit_to(other.name)
 		frappe.set_user(LIMITED_USER)
 		with self.assertRaises(frappe.PermissionError):
 			outbound.has_conversations("CRM Lead", conversation.reference_name)
 		with self.assertRaises(frappe.PermissionError):
 			outbound.send_message(conversation.name, "not mine")
-		self.assertFalse(outbound.has_conversations("CRM Lead", other.name))
 		# Relinking a conversation to a lead the user can't write is refused by the conversation itself.
 		mine = frappe.get_doc(common.CONVERSATION, conversation.name)
 		mine.reference_name = conversation.reference_name
@@ -627,7 +618,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		with patch.object(outbound, "recorded", return_value=None):
 			outbound.send_message(conversation.name, "race")
 		sent = [m for m in self.messages(conversation.name) if m.meta_message_id == "m_late_race"]
-		self.assertEqual([m.sender for m in sent], ["Administrator"])
+		self.assertEqual([m.sender for m in sent], [self.admin_address])
 
 	def test_deal_without_a_lead_and_threads_already_read(self):
 		deal = frappe.get_doc({"doctype": "CRM Deal", "organization_name": "Meta Leadless Org"}).insert(
@@ -839,6 +830,21 @@ class TestMetaMessaging(IntegrationTestCase):
 			mismatched.validate()
 		with self.assertRaisesRegex(frappe.ValidationError, "numeric ID"):
 			frappe.get_doc({"doctype": common.CHANNEL, "page_id": "my-page"}).validate()
+
+	def test_unique_conversation_index_is_idempotent(self):
+		meta_conversation.on_doctype_update()
+		meta_conversation.on_doctype_update()
+		self.assertTrue(
+			frappe.db.sql("show index from `tabMeta Conversation` where Key_name = %s", ("unique_channel_participant",))
+		)
+
+	def test_graph_failure_that_is_not_meta_leaves_the_event_pending(self):
+		"""Nothing answers the profile lookup, so the fake transport fails the way a broken network would:
+		the event stays Pending for the scheduler with the error recorded."""
+		name = self.deliver(self.payload(self.text_event("no answer")))
+		status, error = frappe.db.get_value(common.WEBHOOK_EVENT, name, ["status", "error"])
+		self.assertEqual(status, "Pending")
+		self.assertIn("unexpected Graph call", error)
 
 	def test_conversation_needs_both_halves_of_its_link(self):
 		conversation = self.start_conversation()

@@ -185,6 +185,25 @@ def test_events_sorted_oldest_first_across_entries():
 			"mids: not a list",
 		),
 		(envelope({"sender": {"id": PSID}, "timestamp": True, "read": {"watermark": 1}}), "timestamp: not a number"),
+		(envelope({"sender": {"id": ""}, "timestamp": 1, "read": {"watermark": 1}}), "sender.id: not an id"),
+		(
+			envelope({"sender": {"id": PSID}, "timestamp": 1, "message": {"mid": "m", "attachments": "x"}}),
+			"attachments: not a list",
+		),
+		(
+			envelope(
+				{
+					"sender": {"id": PSID},
+					"timestamp": 1,
+					"message": {"mid": "m", "attachments": [{"type": "image", "payload": "x"}]},
+				}
+			),
+			"payload: not an object",
+		),
+		(envelope({"sender": {"id": PSID}, "timestamp": 1, "message": "x"}), "message: not an object"),
+		(envelope("x"), "messaging[0]: not an object"),
+		({"object": "page", "entry": {}}, "payload.entry: not a list"),
+		({"object": "page", "entry": [{"id": PAGE, "messaging": "x"}]}, "messaging: not a list"),
 	],
 )
 def test_malformed_payloads_fail_loudly(payload, message):
