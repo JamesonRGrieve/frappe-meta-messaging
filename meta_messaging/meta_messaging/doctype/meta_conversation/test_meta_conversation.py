@@ -846,6 +846,24 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(status, "Pending")
 		self.assertIn("unexpected Graph call", error)
 
+	def test_lists_and_links_show_names_not_hashes(self):
+		"""Conversations are titled by the person (their PSID while Meta withholds the name) and channels by the
+		Page (its ID when no name is known), and both titles show wherever the record is linked."""
+		psid = new_id()
+		unnamed = frappe.get_doc(
+			{"doctype": common.CONVERSATION, "channel": self.channel.name, "participant_id": psid}
+		).insert(ignore_permissions=True)
+		self.assertEqual(unnamed.participant_name, psid)
+		page_id = new_id()
+		channel = frappe.get_doc({"doctype": common.CHANNEL, "page_id": page_id, "access_token": PAGE_TOKEN}).insert(
+			ignore_permissions=True
+		)
+		self.assertEqual(channel.page_name, page_id)
+		for doctype, title_field in ((common.CONVERSATION, "participant_name"), (common.CHANNEL, "page_name")):
+			meta = frappe.get_meta(doctype)
+			self.assertEqual((meta.title_field, meta.show_title_field_in_link), (title_field, 1))
+		self.assertEqual(frappe.db.get_value(common.CHANNEL, self.channel.name, "page_name"), "Test Page")
+
 	def test_conversation_needs_both_halves_of_its_link(self):
 		conversation = self.start_conversation()
 		conversation.reference_name = None

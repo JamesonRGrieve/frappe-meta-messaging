@@ -20,9 +20,9 @@
  ],
  "fields": [
   {
+   "description": "The person's name, or their PSID while Meta withholds it.",
    "fieldname": "participant_name",
    "fieldtype": "Data",
-   "in_list_view": 1,
    "label": "Name"
   },
   {
@@ -65,7 +65,6 @@
    "default": "0",
    "fieldname": "unread",
    "fieldtype": "Check",
-   "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Unread",
    "read_only": 1
@@ -93,13 +92,14 @@
   {
    "fieldname": "last_message_preview",
    "fieldtype": "Small Text",
+   "in_list_view": 1,
    "label": "Last Message Text",
    "read_only": 1
   }
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-11-23 12:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Conversation",
@@ -125,6 +125,7 @@
    "write": 1
   }
  ],
+ "show_title_field_in_link": 1,
  "sort_field": "last_message_at",
  "sort_order": "DESC",
  "states": [],

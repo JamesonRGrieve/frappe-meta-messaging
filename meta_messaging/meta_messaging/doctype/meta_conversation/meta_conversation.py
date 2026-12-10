@@ -8,6 +8,9 @@ from meta_messaging.common import COMMUNICATION
 
 class MetaConversation(Document):
 	def validate(self):
+		# The list and every link show this as the title: never leave it to the random name.
+		if not self.participant_name:
+			self.participant_name = self.participant_id
 		if bool(self.reference_doctype) != bool(self.reference_name):
 			frappe.throw(_("Choose both a lead or deal type and the record"))
 		# A person relinking needs write on the target; the webhook job links new leads itself.

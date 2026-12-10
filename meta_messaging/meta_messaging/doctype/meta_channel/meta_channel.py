@@ -18,3 +18,6 @@ class MetaChannel(Document):
 				self.page_name = frappe.db.get_value("Facebook Page", self.facebook_page, "page_name")
 		if self.page_id and not self.page_id.isdigit():
 			frappe.throw(_("Page ID must be the Page's numeric ID"))
+		# The list and every link show this as the title: never leave it to the random name.
+		if not self.page_name:
+			self.page_name = self.page_id
