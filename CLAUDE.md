@@ -13,7 +13,14 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   OpenBao), Graph API version (`graph.DEFAULT_API_VERSION`, the version Meta's Send Messages guide uses), lead
   creation, profile lookups, attachment copying, event retention.
 - **Meta Channel**: one per Page: Page ID (unique), Page access token (Password), lead owner, optional link to CRM's
-  `Facebook Page` (named by Page ID, so the two must match).
+  `Facebook Page` (named by Page ID, so the two must match). Optional `business` and `lead_type`: Data fields (not
+  Links, so a site without crm_multi_company still installs), checked against CRM Business / CRM Lead Type when
+  that app is there and refused when it isn't.
+- **Lead origin** (Frappe CRM Expansion's request for crm_multi_company's lead filter, 2026-12-10): a new lead gets
+  `crm_business`, `cmc_lead_type`, `cmc_form` ("Messenger: <Page name>") and, from a referral (an m.me link, a
+  Click-to-Messenger ad, a Get Started tap from one), `cmc_utm_campaign` (ref, else "ad <ad id>") with source
+  "facebook" and medium "messenger". Each only where `frappe.get_meta("CRM Lead").has_field(...)`; crm_multi_company
+  is never imported. The referral is kept on the Meta Conversation until its lead exists, then never changed.
 - **Meta Conversation**: one per (channel, PSID), unique from `on_doctype_update`. Linked to a CRM Lead or Deal;
   `last_inbound_at` drives the 24-hour window. Relinking moves its Communications.
 - **Messages are Communications** (medium Chat), keyed by the custom field `meta_message_id` (unique) and linked by
@@ -41,7 +48,8 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 
 Message tags (Human Agent, 7 days) for replies outside the window: the literal Send API tag fields weren't
 confirmed from Meta's docs, so outside the window the app refuses. Delivery receipts aren't stored (Communication
-has no delivered state). Postbacks, reactions and handovers are acknowledged and not stored.
+has no delivered state). Postbacks (apart from their referral), reactions and handovers are acknowledged and not
+stored.
 
 ## Testing
 

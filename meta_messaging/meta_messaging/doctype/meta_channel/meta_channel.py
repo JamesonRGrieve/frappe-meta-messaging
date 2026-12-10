@@ -3,8 +3,21 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+# Data, not Link: these doctypes are crm_multi_company's, and a site without it must still install this app.
+CRM_LINKS = {"business": "CRM Business", "lead_type": "CRM Lead Type"}
+
 
 class MetaChannel(Document):
+	def check_crm_links(self):
+		for field, doctype in CRM_LINKS.items():
+			value = self.get(field)
+			if not value:
+				continue
+			if not frappe.db.exists("DocType", doctype):
+				frappe.throw(_("{0} needs CRM Multi Company installed").format(_(self.meta.get_label(field))))
+			if not frappe.db.exists(doctype, value):
+				frappe.throw(_("{0} {1} not found").format(_(doctype), value))
+
 	def validate(self):
 		# CRM's Facebook Page is named by its Page ID.
 		if self.facebook_page:
@@ -21,3 +34,4 @@ class MetaChannel(Document):
 		# The list and every link show this as the title: never leave it to the random name.
 		if not self.page_name:
 			self.page_name = self.page_id
+		self.check_crm_links()

@@ -7,14 +7,18 @@ Envelope (Meta, Messenger Platform → Webhooks): ``{"object": "page", "entry": 
 
 - ``message``: a person wrote to the Page (``sender`` = PSID, ``recipient`` = Page). ``mid``, ``text``,
   ``attachments[]`` (``type`` + ``payload.url``, or ``payload.sticker_id``), ``reply_to.mid``,
-  ``quick_reply.payload``.
+  ``quick_reply.payload``, and ``referral`` when the person wrote from a Click-to-Messenger ad.
 - ``message`` with ``is_echo: true``: the Page sent a message, from this app or from Meta's own inbox.
   Sender and recipient are reversed (``sender`` = Page, ``recipient`` = PSID).
 - ``delivery``: ``mids[]`` (may be absent) and ``watermark``: everything sent before it was delivered.
 - ``read``: ``watermark``: everything sent at or before it was read.
+- ``referral`` (an existing thread opened from an m.me link or an ad), or ``postback.referral`` (a Get
+  Started tap on a new thread from one): where the conversation started (``source`` ADS or SHORTLINK,
+  ``ref``, ``ad_id``). Both come back as ``ReferralEvent``; one whose sender has no PSID (``user_ref``,
+  the chat plugin) is unhandled.
 
-Anything else (postbacks, reactions, referrals, handovers, ...) is returned as ``UnhandledEvent`` so the
-caller can log it. Retries can reorder events, so they come back sorted by timestamp. A payload whose
+Anything else (postbacks without a referral, reactions, handovers, ...) is returned as ``UnhandledEvent``
+so the caller can log it. Retries can reorder events, so they come back sorted by timestamp. A payload whose
 shape doesn't match raises ``PayloadError`` naming the missing part, never a silent skip."""
 
 from __future__ import annotations
@@ -38,6 +42,16 @@ class Attachment:
 
 
 @dataclass(frozen=True)
+class Referral:
+	"""Where a conversation started: an m.me link's ``ref``, or a Click-to-Messenger ad (``ad_id``, and the
+	``ref`` the ad sets)."""
+
+	source: str | None = None
+	ref: str | None = None
+	ad_id: str | None = None
+
+
+@dataclass(frozen=True)
 class MessageEvent:
 	"""A message in a conversation between a Page and a person (``psid``), either direction."""
 
@@ -52,6 +66,7 @@ class MessageEvent:
 	quick_reply_payload: str | None = None
 	app_id: str | None = None
 	metadata: str | None = None
+	referral: Referral | None = None
 
 
 @dataclass(frozen=True)
@@ -72,13 +87,21 @@ class ReadEvent:
 
 
 @dataclass(frozen=True)
+class ReferralEvent:
+	page_id: str
+	psid: str
+	timestamp_ms: int
+	referral: Referral
+
+
+@dataclass(frozen=True)
 class UnhandledEvent:
 	page_id: str
 	timestamp_ms: int
 	kinds: tuple[str, ...] = field(default_factory=tuple)
 
 
-Event = MessageEvent | DeliveryEvent | ReadEvent | UnhandledEvent
+Event = MessageEvent | DeliveryEvent | ReadEvent | ReferralEvent | UnhandledEvent
 
 
 def _require(mapping: Any, key: str, where: str) -> Any:
@@ -123,6 +146,21 @@ def _attachments(raw: Any, where: str) -> tuple[Attachment, ...]:
 	return tuple(parsed)
 
 
+def _text(value: Any) -> str | None:
+	return None if value is None or value == "" else str(value)
+
+
+def _referral(raw: Any, where: str) -> Referral:
+	if not isinstance(raw, dict):
+		raise PayloadError(f"{where}: not an object")
+	return Referral(source=_text(raw.get("source")), ref=_text(raw.get("ref")), ad_id=_text(raw.get("ad_id")))
+
+
+def _has_psid(event: dict[str, Any]) -> bool:
+	sender = event.get("sender")
+	return isinstance(sender, dict) and "id" in sender
+
+
 def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) -> MessageEvent:
 	message = event["message"]
 	if not isinstance(message, dict):
@@ -133,6 +171,7 @@ def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) ->
 	reply_to = message.get("reply_to")
 	quick_reply = message.get("quick_reply")
 	app_id = message.get("app_id")
+	referral = message.get("referral")
 	return MessageEvent(
 		page_id=page_id,
 		psid=psid,
@@ -145,6 +184,7 @@ def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) ->
 		quick_reply_payload=quick_reply.get("payload") if isinstance(quick_reply, dict) else None,
 		app_id=str(app_id) if app_id is not None else None,
 		metadata=message.get("metadata"),
+		referral=_referral(referral, f"{where}.message.referral") if referral is not None else None,
 	)
 
 
@@ -173,6 +213,17 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 			psid=_id(event, "sender", where),
 			timestamp_ms=timestamp,
 			watermark_ms=_int(_require(read, "watermark", f"{where}.read"), f"{where}.read.watermark"),
+		)
+	postback = event.get("postback")
+	if "referral" in event:
+		raw, part = event["referral"], f"{where}.referral"
+	elif isinstance(postback, dict) and postback.get("referral") is not None:
+		raw, part = postback["referral"], f"{where}.postback.referral"
+	else:
+		raw, part = None, where
+	if raw is not None and _has_psid(event):
+		return ReferralEvent(
+			page_id=page_id, psid=_id(event, "sender", where), timestamp_ms=timestamp, referral=_referral(raw, part)
 		)
 	kinds = tuple(sorted(key for key in event if key not in ("sender", "recipient", "timestamp")))
 	return UnhandledEvent(page_id=page_id, timestamp_ms=timestamp, kinds=kinds)

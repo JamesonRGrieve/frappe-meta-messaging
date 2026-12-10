@@ -864,6 +864,91 @@ class TestMetaMessaging(IntegrationTestCase):
 			self.assertEqual((meta.title_field, meta.show_title_field_in_link), (title_field, 1))
 		self.assertEqual(frappe.db.get_value(common.CHANNEL, self.channel.name, "page_name"), "Test Page")
 
+	# ------------------------------------------------------------ lead origin (crm_multi_company's fields)
+
+	def test_message_from_an_ad_gives_the_lead_its_campaign(self):
+		self.profile()
+		event = self.text_event("Is this still on?")
+		event["message"]["referral"] = {
+			"ref": "spring-promo",
+			"ad_id": "6045246247433",
+			"source": "ADS",
+			"type": "OPEN_THREAD",
+		}
+		self.assert_processed(self.deliver(self.payload(event)))
+		conversation = self.conversation()
+		self.assertEqual(
+			(conversation.referral_source, conversation.referral_ref, conversation.referral_ad_id),
+			("ADS", "spring-promo", "6045246247433"),
+		)
+		self.assertEqual(conversation.reference_doctype, common.LEAD)
+		# This site has no crm_multi_company, so CRM Lead has none of its fields and none are set.
+		self.assertEqual(inbound.lead_origin(conversation), {})
+		frappe.db.set_value(common.CHANNEL, self.channel.name, {"business": "Zephyrex", "lead_type": "Sales Prospect"})
+		with patch.object(inbound, "lead_has_field", return_value=True):
+			self.assertEqual(
+				inbound.lead_origin(conversation),
+				{
+					"crm_business": "Zephyrex",
+					"cmc_lead_type": "Sales Prospect",
+					"cmc_form": "Messenger: Test Page",
+					"cmc_utm_campaign": "spring-promo",
+					"cmc_utm_source": "facebook",
+					"cmc_utm_medium": "messenger",
+				},
+			)
+			conversation.referral_ref = None
+			self.assertEqual(inbound.lead_origin(conversation)["cmc_utm_campaign"], "ad 6045246247433")
+			for field in ("referral_source", "referral_ad_id"):
+				conversation.set(field, None)
+			self.assertEqual(
+				inbound.lead_origin(conversation),
+				{"crm_business": "Zephyrex", "cmc_lead_type": "Sales Prospect", "cmc_form": "Messenger: Test Page"},
+			)
+
+	def test_get_started_referral_is_kept_until_the_lead_and_never_after(self):
+		self.profile()
+		at = now_datetime()
+
+		def referral(seconds, **body):
+			return {
+				"sender": {"id": self.psid},
+				"recipient": {"id": self.page_id},
+				"timestamp": ms(at + timedelta(seconds=seconds)),
+				**body,
+			}
+
+		get_started = referral(
+			0,
+			postback={
+				"title": "Get Started",
+				"payload": "GET_STARTED",
+				"referral": {"ref": "booth-qr", "source": "SHORTLINK", "type": "OPEN_THREAD"},
+			},
+		)
+		self.assert_processed(self.deliver(self.payload(get_started)))
+		conversation = self.conversation()
+		self.assertEqual(conversation.referral_ref, "booth-qr")
+		self.assertFalse(conversation.reference_name)
+		self.deliver(self.payload(self.text_event("Hi", at=at + timedelta(seconds=1))))
+		self.assertTrue(self.conversation().reference_name)
+		later = referral(2, referral={"ref": "later-ad", "source": "ADS", "type": "OPEN_THREAD"})
+		self.assert_processed(self.deliver(self.payload(later)))
+		self.assertEqual(self.conversation().referral_ref, "booth-qr")
+
+	def test_channel_business_and_lead_type_need_crm_multi_company(self):
+		self.channel.business = "Zephyrex"
+		with self.assertRaisesRegex(frappe.ValidationError, "needs CRM Multi Company"):
+			self.channel.save(ignore_permissions=True)
+		self.channel.reload()
+		self.channel.lead_type = "Sales Prospect"
+		installed = {"DocType": True, "CRM Lead Type": False}
+		with patch.object(frappe.db, "exists", side_effect=lambda doctype, name=None: installed[doctype]):
+			with self.assertRaisesRegex(frappe.ValidationError, "not found"):
+				self.channel.check_crm_links()
+			installed["CRM Lead Type"] = True
+			self.channel.check_crm_links()
+
 	def test_conversation_needs_both_halves_of_its_link(self):
 		conversation = self.start_conversation()
 		conversation.reference_name = None

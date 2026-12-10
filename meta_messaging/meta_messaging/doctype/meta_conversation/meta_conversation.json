@@ -16,7 +16,11 @@
   "activity_section",
   "last_inbound_at",
   "last_message_at",
-  "last_message_preview"
+  "last_message_preview",
+  "referral_section",
+  "referral_source",
+  "referral_ref",
+  "referral_ad_id"
  ],
  "fields": [
   {
@@ -95,11 +99,38 @@
    "in_list_view": 1,
    "label": "Last Message Text",
    "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "description": "Where the conversation started (an m.me link or a Click-to-Messenger ad), as Meta reported it before the lead was made. The lead's campaign comes from here.",
+   "fieldname": "referral_section",
+   "fieldtype": "Section Break",
+   "label": "Referral"
+  },
+  {
+   "description": "ADS or SHORTLINK.",
+   "fieldname": "referral_source",
+   "fieldtype": "Data",
+   "label": "Source",
+   "read_only": 1
+  },
+  {
+   "description": "The ref of the m.me link or ad.",
+   "fieldname": "referral_ref",
+   "fieldtype": "Data",
+   "label": "Ref",
+   "read_only": 1
+  },
+  {
+   "fieldname": "referral_ad_id",
+   "fieldtype": "Data",
+   "label": "Ad ID",
+   "read_only": 1
   }
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-10 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Conversation",

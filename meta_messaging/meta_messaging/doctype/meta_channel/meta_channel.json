@@ -13,7 +13,9 @@
   "page_name",
   "column_break_a",
   "access_token",
-  "lead_owner"
+  "lead_owner",
+  "business",
+  "lead_type"
  ],
  "fields": [
   {
@@ -69,10 +71,22 @@
    "fieldtype": "Link",
    "label": "Lead Owner",
    "options": "User"
+  },
+  {
+   "description": "With CRM Multi Company installed: the CRM Business that leads from this Page belong to.",
+   "fieldname": "business",
+   "fieldtype": "Data",
+   "label": "CRM Business"
+  },
+  {
+   "description": "With CRM Multi Company installed: the CRM Lead Type that leads from this Page get.",
+   "fieldname": "lead_type",
+   "fieldtype": "Data",
+   "label": "Lead Type"
   }
  ],
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-10 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Channel",

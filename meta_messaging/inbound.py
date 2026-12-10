@@ -11,8 +11,13 @@ unique), so a retry, Meta's redelivery or the echo of our own send never adds it
 - An echo (the Page's own message): recorded as Sent unless it is already there (sent from the CRM).
   Echoes of messages sent from Meta's own inbox are how those replies reach the timeline.
 - A read receipt: every Sent message in the conversation up to the watermark is marked Read.
+- A referral (an m.me link, a Click-to-Messenger ad, a Get Started tap from one, or a message from an
+  ad): kept on the conversation until its lead is made, then never changed.
+- A new lead carries crm_multi_company's origin fields when that app is installed (checked by field,
+  never imported): the channel's business and lead type, the form "Messenger: <Page name>", and from a
+  referral the campaign (its ref, else its ad id) with source "facebook" and medium "messenger".
 - Deliveries and every other event kind are acknowledged and not stored: Communication has no
-  "delivered" state, and the rest (postbacks, reactions, handovers) aren't handled yet."""
+  "delivered" state, and the rest (other postbacks, reactions, handovers) aren't handled yet."""
 
 from __future__ import annotations
 
@@ -42,7 +47,16 @@ from meta_messaging.common import (
 	graph,
 	settings,
 )
-from meta_messaging.events import Attachment, DeliveryEvent, Event, MessageEvent, ReadEvent, parse_payload
+from meta_messaging.events import (
+	Attachment,
+	DeliveryEvent,
+	Event,
+	MessageEvent,
+	ReadEvent,
+	Referral,
+	ReferralEvent,
+	parse_payload,
+)
 from meta_messaging.graph import GraphError
 
 MAX_ATTEMPTS = 5
@@ -52,6 +66,11 @@ DOWNLOADABLE = frozenset({"image", "audio", "video", "file"})
 UNKNOWN_NAME_PREFIX = "Messenger"
 UNKNOWN_NAME_ID_CHARS = 6
 ERROR_CHARS = 1000
+# crm_multi_company's lead origin (its lead filter bar reads these); set only where CRM Lead has the field.
+FORM_LABEL = "Messenger: {0}"
+CAMPAIGN_SOURCE = "facebook"
+CAMPAIGN_MEDIUM = "messenger"
+AD_CAMPAIGN = "ad {0}"
 
 
 class UnknownPage(Exception):
@@ -147,6 +166,8 @@ def handle(event: Event) -> None:
 		record_message(channel_for(event.page_id), event)
 	elif isinstance(event, ReadEvent):
 		record_read(channel_for(event.page_id), event)
+	elif isinstance(event, ReferralEvent):
+		remember_referral(conversation_for(channel_for(event.page_id), event.psid), event.referral)
 	elif isinstance(event, DeliveryEvent):
 		return
 	# UnhandledEvent: acknowledged, nothing to store.
@@ -208,6 +229,8 @@ def ensure_lead(conversation: Any) -> None:
 			"last_name": last or None,
 			"source": settings().lead_source or None,
 			"lead_owner": frappe.db.get_value(CHANNEL, conversation.channel, "lead_owner") or None,
+			# Read-only and set once in crm_multi_company, so they go on before insert.
+			**lead_origin(conversation),
 		}
 	)
 	lead.insert(ignore_permissions=True)
@@ -215,6 +238,36 @@ def ensure_lead(conversation: Any) -> None:
 	conversation.reference_name = lead.name
 	conversation.flags.ignore_permissions = True
 	conversation.save()
+
+
+def lead_has_field(fieldname: str) -> bool:
+	return bool(frappe.get_meta(LEAD).has_field(fieldname))
+
+
+def lead_origin(conversation: Any) -> dict[str, str]:
+	"""crm_multi_company's origin fields for a new lead from this conversation, each only where this site's
+	CRM Lead has it (crm_multi_company is never imported)."""
+	channel = frappe.db.get_value(CHANNEL, conversation.channel, ["page_name", "business", "lead_type"], as_dict=True)
+	referred = conversation.referral_source or conversation.referral_ref or conversation.referral_ad_id
+	ad = conversation.referral_ad_id
+	values = {
+		"crm_business": channel.business,
+		"cmc_lead_type": channel.lead_type,
+		"cmc_form": FORM_LABEL.format(channel.page_name),
+		"cmc_utm_campaign": conversation.referral_ref or (AD_CAMPAIGN.format(ad) if ad else None),
+		"cmc_utm_source": CAMPAIGN_SOURCE if referred else None,
+		"cmc_utm_medium": CAMPAIGN_MEDIUM if referred else None,
+	}
+	return {field: value for field, value in values.items() if value and lead_has_field(field)}
+
+
+def remember_referral(conversation: Any, referral: Referral | None) -> None:
+	"""Keep where the conversation started until its lead is made; a lead's origin is written once."""
+	if referral is None or conversation.reference_name:
+		return
+	values = {"referral_source": referral.source, "referral_ref": referral.ref, "referral_ad_id": referral.ad_id}
+	conversation.update(values)
+	frappe.db.set_value(CONVERSATION, conversation.name, values, update_modified=False)
 
 
 # ---------------------------------------------------------------- messages
@@ -230,6 +283,7 @@ def record_message(channel: str, event: MessageEvent) -> None:
 	conversation = conversation_for(channel, event.psid)
 	received = not event.is_echo
 	if received:
+		remember_referral(conversation, event.referral)
 		ensure_lead(conversation)
 	at = system_time(event.timestamp_ms)
 	communication = frappe.get_doc(

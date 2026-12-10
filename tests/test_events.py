@@ -10,6 +10,8 @@ from meta_messaging.events import (
 	MessageEvent,
 	PayloadError,
 	ReadEvent,
+	Referral,
+	ReferralEvent,
 	UnhandledEvent,
 	parse_payload,
 )
@@ -135,6 +137,50 @@ def test_other_events_are_unhandled_not_dropped():
 	assert event == UnhandledEvent(PAGE, 3, ("postback",))
 
 
+AD_REFERRAL = {
+	"ref": "spring-promo",
+	"ad_id": 6045246247433,
+	"source": "ADS",
+	"type": "OPEN_THREAD",
+	"ads_context_data": {"ad_title": "Spring", "post_id": "1"},
+}
+
+
+def test_message_from_an_ad_carries_its_referral():
+	(event,) = parse_payload(
+		envelope(
+			{
+				"sender": {"id": PSID},
+				"recipient": {"id": PAGE},
+				"timestamp": 4,
+				"message": {"mid": "m_4", "text": "Is this still on?", "referral": AD_REFERRAL},
+			}
+		)
+	)
+	assert event.referral == Referral(source="ADS", ref="spring-promo", ad_id="6045246247433")
+
+
+def test_referral_and_get_started_referral_are_referral_events():
+	link = {"sender": {"id": PSID}, "recipient": {"id": PAGE}, "timestamp": 5, "referral": {"source": "SHORTLINK"}}
+	get_started = {
+		"sender": {"id": PSID},
+		"recipient": {"id": PAGE},
+		"timestamp": 6,
+		"postback": {"title": "Get Started", "payload": "GET_STARTED", "referral": {"ref": "qr", "ad_id": ""}},
+	}
+	assert parse_payload(envelope(link, get_started)) == [
+		ReferralEvent(PAGE, PSID, 5, Referral(source="SHORTLINK")),
+		ReferralEvent(PAGE, PSID, 6, Referral(ref="qr")),
+	]
+
+
+def test_referral_without_a_psid_is_unhandled():
+	(event,) = parse_payload(
+		envelope({"sender": {"user_ref": "u"}, "recipient": {"id": PAGE}, "timestamp": 7, "referral": {"ref": "x"}})
+	)
+	assert event == UnhandledEvent(PAGE, 7, ("referral",))
+
+
 def test_standby_is_unhandled():
 	(event,) = parse_payload(
 		envelope(
@@ -201,6 +247,15 @@ def test_events_sorted_oldest_first_across_entries():
 			"payload: not an object",
 		),
 		(envelope({"sender": {"id": PSID}, "timestamp": 1, "message": "x"}), "message: not an object"),
+		(
+			envelope({"sender": {"id": PSID}, "timestamp": 1, "message": {"mid": "m", "referral": "x"}}),
+			"message.referral: not an object",
+		),
+		(envelope({"sender": {"id": PSID}, "timestamp": 1, "referral": []}), "messaging[0].referral: not an object"),
+		(
+			envelope({"sender": {"id": PSID}, "timestamp": 1, "postback": {"referral": 1}}),
+			"postback.referral: not an object",
+		),
 		(envelope("x"), "messaging[0]: not an object"),
 		({"object": "page", "entry": {}}, "payload.entry: not a list"),
 		({"object": "page", "entry": [{"id": PAGE, "messaging": "x"}]}, "messaging: not a list"),
