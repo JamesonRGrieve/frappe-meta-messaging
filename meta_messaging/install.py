@@ -18,6 +18,8 @@ from meta_messaging.common import COMMUNICATION, CONVERSATION, DEAL, LEAD, LEAD_
 FORM_SCRIPT = "CRM Form Script"
 FORM_SCRIPT_SOURCE = Path(__file__).with_name("crm_form_script.js")
 FORM_SCRIPTS = {LEAD: "Meta Messaging: Lead", DEAL: "Meta Messaging: Deal"}
+# Uninstall removes only the Custom Fields and Property Setters tagged with the app's module.
+MODULE = "Meta Messaging"
 
 CUSTOM_FIELDS = {
 	COMMUNICATION: [
@@ -26,6 +28,7 @@ CUSTOM_FIELDS = {
 			"fieldtype": "Data",
 			"label": "Meta Message ID",
 			"insert_after": "message_id",
+			"module": MODULE,
 			"read_only": 1,
 			"unique": 1,
 			"no_copy": 1,
@@ -36,6 +39,7 @@ CUSTOM_FIELDS = {
 			"label": "Meta Conversation",
 			"options": CONVERSATION,
 			"insert_after": "meta_message_id",
+			"module": MODULE,
 			"read_only": 1,
 			"search_index": 1,
 			"no_copy": 1,
@@ -50,6 +54,12 @@ def after_install() -> None:
 
 def after_migrate() -> None:
 	ensure()
+
+
+def before_uninstall() -> None:
+	"""The form scripts call this app's methods, so they go with it; leads keep their lead source."""
+	for name in FORM_SCRIPTS.values():
+		frappe.delete_doc(FORM_SCRIPT, name, ignore_permissions=True, ignore_missing=True)
 
 
 def ensure() -> None:
@@ -75,6 +85,13 @@ def ensure_notification_type() -> None:
 			"\n".join([*options, NOTIFICATION_TYPE]),
 			"Text",
 			validate_fields_for_doctype=False,
+		)
+		# Ours when no other app's module owns it already, so uninstall takes the option away with the app.
+		frappe.db.set_value(
+			"Property Setter",
+			{"doc_type": "CRM Notification", "field_name": "type", "property": "options", "module": ("is", "not set")},
+			"module",
+			MODULE,
 		)
 
 

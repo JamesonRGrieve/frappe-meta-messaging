@@ -16,6 +16,7 @@ required_apps = ["frappe", "crm"]
 # Communication's Messenger fields, the lead source, the notification type and the CRM form scripts.
 after_install = "meta_messaging.install.after_install"
 after_migrate = ["meta_messaging.install.after_migrate"]
+before_uninstall = "meta_messaging.install.before_uninstall"
 
 scheduler_events = {
 	# Events whose queued job was lost or failed get another go (up to inbound.MAX_ATTEMPTS).

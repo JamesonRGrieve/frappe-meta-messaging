@@ -187,6 +187,31 @@ class TestMetaMessaging(IntegrationTestCase):
 			self.assertNotIn("__CLASS__", script.script)
 		self.assertTrue(frappe.db.exists("CRM Lead Source", common.LEAD_SOURCE))
 		self.assertIn(common.NOTIFICATION_TYPE, frappe.get_meta("CRM Notification").get_options("type"))
+		for fieldname in ("meta_message_id", "meta_conversation"):
+			self.assertEqual(
+				frappe.db.get_value("Custom Field", {"dt": common.COMMUNICATION, "fieldname": fieldname}, "module"),
+				install.MODULE,
+			)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Property Setter", {"doc_type": "CRM Notification", "field_name": "type", "property": "options"}, "module"
+			),
+			install.MODULE,
+		)
+
+	def test_uninstall_takes_the_form_scripts_and_a_migrate_restores_them(self):
+		install.before_uninstall()
+		install.before_uninstall()  # already gone: no error
+		for name in install.FORM_SCRIPTS.values():
+			self.assertFalse(frappe.db.exists("CRM Form Script", name))
+		install.after_migrate()
+		for name in install.FORM_SCRIPTS.values():
+			self.assertTrue(frappe.db.exists("CRM Form Script", name))
+		# A hand edit is overwritten by the next migrate: the app owns these scripts.
+		lead_script = install.FORM_SCRIPTS[common.LEAD]
+		frappe.db.set_value("CRM Form Script", lead_script, "script", "// edited")
+		install.after_install()
+		self.assertEqual(frappe.db.get_value("CRM Form Script", lead_script, "script"), install.form_script(common.LEAD))
 
 	# ------------------------------------------------------------ webhook
 
