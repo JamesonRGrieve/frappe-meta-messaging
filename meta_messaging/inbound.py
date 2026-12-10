@@ -13,6 +13,8 @@ unique), so a retry, Meta's redelivery or the echo of our own send never adds it
 - A read receipt: every Sent message in the conversation up to the watermark is marked Read.
 - A referral (an m.me link, a Click-to-Messenger ad, a Get Started tap from one, or a message from an
   ad): kept on the conversation until its lead is made, then never changed.
+- A new lead's source is Settings → Lead Source ("Facebook Messenger" by default, made if missing),
+  written only over an empty or generic stamp ("Web Form", "Website"), never over a specific one.
 - A new lead carries crm_multi_company's origin fields when that app is installed (checked by field,
   never imported): the channel's business and lead type, the form "Messenger: <Page name>", and from a
   referral the campaign (its ref, else its ad id) with source "facebook" and medium "messenger".
@@ -39,6 +41,7 @@ from meta_messaging.common import (
 	CONVERSATION,
 	DEAL,
 	LEAD,
+	LEAD_SOURCE,
 	NOTIFICATION_TYPE,
 	PREVIEW_CHARS,
 	REALTIME_EVENT,
@@ -58,6 +61,7 @@ from meta_messaging.events import (
 	parse_payload,
 )
 from meta_messaging.graph import GraphError
+from meta_messaging.install import ensure_lead_source
 
 MAX_ATTEMPTS = 5
 SAVEPOINT = "meta_messaging_event"
@@ -71,6 +75,8 @@ FORM_LABEL = "Messenger: {0}"
 CAMPAIGN_SOURCE = "facebook"
 CAMPAIGN_MEDIUM = "messenger"
 AD_CAMPAIGN = "ad {0}"
+# Stamps a capturer may write over; any other source was chosen on purpose and stays.
+GENERIC_SOURCES = frozenset({"Web Form", "Website"})
 
 
 class UnknownPage(Exception):
@@ -227,17 +233,28 @@ def ensure_lead(conversation: Any) -> None:
 			"doctype": LEAD,
 			"first_name": first,
 			"last_name": last or None,
-			"source": settings().lead_source or None,
 			"lead_owner": frappe.db.get_value(CHANNEL, conversation.channel, "lead_owner") or None,
 			# Read-only and set once in crm_multi_company, so they go on before insert.
 			**lead_origin(conversation),
 		}
 	)
+	lead.source = lead_source(lead.get("source"))
 	lead.insert(ignore_permissions=True)
 	conversation.reference_doctype = LEAD
 	conversation.reference_name = lead.name
 	conversation.flags.ignore_permissions = True
 	conversation.save()
+
+
+def lead_source(current: str | None) -> str:
+	"""A Messenger lead's source: Settings → Lead Source (else "Facebook Messenger"), made if missing. It goes
+	only over an empty or generic stamp; a specific source already there (say "Referral") stays. That is the
+	precedence every lead capturer follows (Frappe Development Manager, 2026-12-10)."""
+	if current and current not in GENERIC_SOURCES:
+		return current
+	source = settings().lead_source or LEAD_SOURCE
+	ensure_lead_source(source)
+	return source
 
 
 def lead_has_field(fieldname: str) -> bool:

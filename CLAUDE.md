@@ -21,6 +21,9 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   Click-to-Messenger ad, a Get Started tap from one), `cmc_utm_campaign` (ref, else "ad <ad id>") with source
   "facebook" and medium "messenger". Each only where `frappe.get_meta("CRM Lead").has_field(...)`; crm_multi_company
   is never imported. The referral is kept on the Meta Conversation until its lead exists, then never changed.
+  Source: Settings → Lead Source ("Facebook Messenger" by default, created if missing), written only over an empty
+  or generic stamp ("Web Form", "Website"), never over a specific one such as "Referral" (the capturers'
+  precedence rule, Frappe Development Manager 2026-12-10). This work is in the post-r3 batch; 5135391 is the r3 pin.
 - **Meta Conversation**: one per (channel, PSID), unique from `on_doctype_update`. Linked to a CRM Lead or Deal;
   `last_inbound_at` drives the 24-hour window. Relinking moves its Communications.
 - **Messages are Communications** (medium Chat), keyed by the custom field `meta_message_id` (unique) and linked by

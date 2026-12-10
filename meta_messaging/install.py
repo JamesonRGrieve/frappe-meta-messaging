@@ -70,9 +70,9 @@ def ensure() -> None:
 	ensure_form_scripts()
 
 
-def ensure_lead_source() -> None:
-	if not frappe.db.exists("CRM Lead Source", LEAD_SOURCE):
-		frappe.get_doc({"doctype": "CRM Lead Source", "source_name": LEAD_SOURCE}).insert(ignore_permissions=True)
+def ensure_lead_source(source: str = LEAD_SOURCE) -> None:
+	if not frappe.db.exists("CRM Lead Source", source):
+		frappe.get_doc({"doctype": "CRM Lead Source", "source_name": source}).insert(ignore_permissions=True)
 
 
 def ensure_notification_type() -> None:

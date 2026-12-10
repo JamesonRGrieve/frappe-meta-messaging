@@ -936,6 +936,24 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assert_processed(self.deliver(self.payload(later)))
 		self.assertEqual(self.conversation().referral_ref, "booth-qr")
 
+	def test_lead_source_goes_only_over_empty_or_generic_stamps(self):
+		for current in (None, "", "Web Form", "Website"):
+			self.assertEqual(inbound.lead_source(current), common.LEAD_SOURCE)
+		self.assertEqual(inbound.lead_source("Referral"), "Referral")
+
+		def configure(source):
+			frappe.db.set_single_value(common.SETTINGS, "lead_source", source)
+			frappe.clear_cache(doctype=common.SETTINGS)
+
+		self.addCleanup(configure, common.LEAD_SOURCE)
+		# A configured source that doesn't exist yet is made on first use; an empty setting means ours.
+		configure("Messenger Ads")
+		self.assertFalse(frappe.db.exists("CRM Lead Source", "Messenger Ads"))
+		self.assertEqual(inbound.lead_source(None), "Messenger Ads")
+		self.assertTrue(frappe.db.exists("CRM Lead Source", "Messenger Ads"))
+		configure(None)
+		self.assertEqual(inbound.lead_source("Website"), common.LEAD_SOURCE)
+
 	def test_channel_business_and_lead_type_need_crm_multi_company(self):
 		self.channel.business = "Zephyrex"
 		with self.assertRaisesRegex(frappe.ValidationError, "needs CRM Multi Company"):
