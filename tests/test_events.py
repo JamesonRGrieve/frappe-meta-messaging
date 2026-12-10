@@ -14,6 +14,7 @@ from meta_messaging.events import (
 	ReferralEvent,
 	UnhandledEvent,
 	parse_payload,
+	summary,
 )
 
 PAGE = "106708345432"
@@ -179,6 +180,24 @@ def test_referral_without_a_psid_is_unhandled():
 		envelope({"sender": {"user_ref": "u"}, "recipient": {"id": PAGE}, "timestamp": 7, "referral": {"ref": "x"}})
 	)
 	assert event == UnhandledEvent(PAGE, 7, ("referral",))
+
+
+def test_summary_names_object_pages_and_kinds():
+	payload = {
+		"object": "page",
+		"entry": [
+			{"id": PAGE, "messaging": [{"sender": {"id": PSID}, "timestamp": 1, "read": {"watermark": 1}}, "x"]},
+			{"id": int(PAGE), "standby": [{"sender": {"id": PSID}, "timestamp": 2, "message": {"mid": "m"}}]},
+			{"id": "2", "messaging": "x"},
+			"x",
+		],
+	}
+	assert summary(payload) == ("page", (PAGE, "2"), ("message", "read"))
+
+
+def test_summary_of_anything_else_is_empty():
+	assert summary(None) == ("", (), ())
+	assert summary({"entry": "x"}) == ("", (), ())
 
 
 def test_standby_is_unhandled():

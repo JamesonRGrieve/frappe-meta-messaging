@@ -28,6 +28,8 @@ from typing import Any
 
 MESSENGER_OBJECT = "page"
 KNOWN_EVENT_KEYS = ("message", "delivery", "read")
+ENVELOPE_KEYS = ("sender", "recipient", "timestamp")
+BATCH_KEYS = ("messaging", "standby")
 
 
 class PayloadError(ValueError):
@@ -225,7 +227,7 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 		return ReferralEvent(
 			page_id=page_id, psid=_id(event, "sender", where), timestamp_ms=timestamp, referral=_referral(raw, part)
 		)
-	kinds = tuple(sorted(key for key in event if key not in ("sender", "recipient", "timestamp")))
+	kinds = tuple(sorted(key for key in event if key not in ENVELOPE_KEYS))
 	return UnhandledEvent(page_id=page_id, timestamp_ms=timestamp, kinds=kinds)
 
 
@@ -241,7 +243,7 @@ def parse_payload(payload: Any) -> list[Event]:
 		where = f"entry[{index}]"
 		page_id = str(_require(entry, "id", where))
 		# Standby events (another app holds the thread) are not this app's to answer; record them unhandled.
-		for key in ("messaging", "standby"):
+		for key in BATCH_KEYS:
 			batch = entry.get(key) or []
 			if not isinstance(batch, list):
 				raise PayloadError(f"{where}.{key}: not a list")
@@ -251,3 +253,24 @@ def parse_payload(payload: Any) -> list[Event]:
 					parsed = UnhandledEvent(page_id=page_id, timestamp_ms=parsed.timestamp_ms, kinds=("standby",))
 				events.append(parsed)
 	return sorted(events, key=lambda e: e.timestamp_ms)
+
+
+def summary(payload: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+	"""A payload's object, Page IDs and event kinds, for a stored event's label. Never raises: a payload
+	``parse_payload`` refuses is still stored, and still gets a label."""
+	if not isinstance(payload, dict):
+		return "", (), ()
+	pages: list[str] = []
+	kinds: set[str] = set()
+	entries = payload.get("entry")
+	for entry in entries if isinstance(entries, list) else []:
+		if not isinstance(entry, dict):
+			continue
+		if "id" in entry and str(entry["id"]) not in pages:
+			pages.append(str(entry["id"]))
+		for key in BATCH_KEYS:
+			batch = entry.get(key)
+			for event in batch if isinstance(batch, list) else []:
+				if isinstance(event, dict):
+					kinds.update(name for name in event if name not in ENVELOPE_KEYS)
+	return str(payload.get("object") or ""), tuple(pages), tuple(sorted(kinds))

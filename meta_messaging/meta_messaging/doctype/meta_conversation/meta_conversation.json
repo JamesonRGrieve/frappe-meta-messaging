@@ -24,7 +24,7 @@
  ],
  "fields": [
   {
-   "description": "The person's name, or their PSID while Meta withholds it.",
+   "description": "The person's name, or \"Messenger contact\" and the last 4 digits of their PSID while Meta withholds it.",
    "fieldname": "participant_name",
    "fieldtype": "Data",
    "label": "Name"
@@ -130,7 +130,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-10 19:00:00.000000",
+ "modified": "2026-12-10 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Conversation",

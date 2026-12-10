@@ -49,6 +49,7 @@ from meta_messaging.common import (
 	channel_token,
 	graph,
 	settings,
+	unknown_name,
 )
 from meta_messaging.events import (
 	Attachment,
@@ -67,8 +68,6 @@ MAX_ATTEMPTS = 5
 SAVEPOINT = "meta_messaging_event"
 RETRY_AFTER_MINUTES = 2
 DOWNLOADABLE = frozenset({"image", "audio", "video", "file"})
-UNKNOWN_NAME_PREFIX = "Messenger"
-UNKNOWN_NAME_ID_CHARS = 6
 ERROR_CHARS = 1000
 # crm_multi_company's lead origin (its lead filter bar reads these); set only where CRM Lead has the field.
 FORM_LABEL = "Messenger: {0}"
@@ -209,7 +208,7 @@ def conversation_for(channel: str, psid: str) -> Any:
 def participant_name(channel: str, psid: str) -> str:
 	profile = profile_for(channel, psid)
 	name = " ".join(part for part in (profile.get("first_name"), profile.get("last_name")) if part)
-	return name or f"{UNKNOWN_NAME_PREFIX} {psid[-UNKNOWN_NAME_ID_CHARS:]}"
+	return name or unknown_name(psid)
 
 
 def profile_for(channel: str, psid: str) -> dict[str, str]:
@@ -227,7 +226,7 @@ def ensure_lead(conversation: Any) -> None:
 	"""A new person gets a CRM Lead when Create Leads is on; otherwise the conversation waits unlinked."""
 	if conversation.reference_name or not settings().create_leads:
 		return
-	first, _sep, last = (conversation.participant_name or UNKNOWN_NAME_PREFIX).partition(" ")
+	first, _sep, last = (conversation.participant_name or unknown_name(conversation.participant_id)).partition(" ")
 	lead = frappe.get_doc(
 		{
 			"doctype": LEAD,
@@ -264,13 +263,15 @@ def lead_has_field(fieldname: str) -> bool:
 def lead_origin(conversation: Any) -> dict[str, str]:
 	"""crm_multi_company's origin fields for a new lead from this conversation, each only where this site's
 	CRM Lead has it (crm_multi_company is never imported)."""
-	channel = frappe.db.get_value(CHANNEL, conversation.channel, ["page_name", "business", "lead_type"], as_dict=True)
+	channel = frappe.db.get_value(
+		CHANNEL, conversation.channel, ["page_name", "page_id", "business", "lead_type"], as_dict=True
+	)
 	referred = conversation.referral_source or conversation.referral_ref or conversation.referral_ad_id
 	ad = conversation.referral_ad_id
 	values = {
 		"crm_business": channel.business,
 		"cmc_lead_type": channel.lead_type,
-		"cmc_form": FORM_LABEL.format(channel.page_name),
+		"cmc_form": FORM_LABEL.format(channel.page_name or channel.page_id),
 		"cmc_utm_campaign": conversation.referral_ref or (AD_CAMPAIGN.format(ad) if ad else None),
 		"cmc_utm_source": CAMPAIGN_SOURCE if referred else None,
 		"cmc_utm_medium": CAMPAIGN_MEDIUM if referred else None,

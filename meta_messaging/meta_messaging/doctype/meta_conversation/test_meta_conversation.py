@@ -298,7 +298,9 @@ class TestMetaMessaging(IntegrationTestCase):
 		)
 		self.deliver(self.payload(self.text_event("hi")))
 		conversation = self.conversation()
-		self.assertEqual(conversation.participant_name, f"Messenger {self.psid[-6:]}")
+		self.assertEqual(conversation.participant_name, f"Messenger contact {self.psid[-4:]}")
+		lead = frappe.get_doc(common.LEAD, conversation.reference_name)
+		self.assertEqual((lead.first_name, lead.last_name), ("Messenger", f"contact {self.psid[-4:]}"))
 		self.assertTrue(conversation.reference_name)
 
 	def test_no_lead_when_create_leads_off(self):
@@ -729,7 +731,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			frappe.db.set_single_value(common.SETTINGS, "fetch_profiles", 1)
 			frappe.clear_cache(doctype=common.SETTINGS)
 		self.assertEqual(self.graph.calls, [])
-		self.assertEqual(self.conversation().participant_name, f"Messenger {self.psid[-6:]}")
+		self.assertEqual(self.conversation().participant_name, f"Messenger contact {self.psid[-4:]}")
 
 	def test_attachments_left_as_labels_when_not_copied(self):
 		self.profile()
@@ -847,22 +849,42 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertIn("unexpected Graph call", error)
 
 	def test_lists_and_links_show_names_not_hashes(self):
-		"""Conversations are titled by the person (their PSID while Meta withholds the name) and channels by the
-		Page (its ID when no name is known), and both titles show wherever the record is linked."""
+		"""Conversations are titled by the person ("Messenger contact <last 4 of the PSID>" while Meta withholds
+		the name), channels by Page and platform ("Page <last 4 of the Page ID>" while no name is entered), webhook
+		events by what arrived for which Page and when; every title shows wherever the record is linked."""
 		psid = new_id()
 		unnamed = frappe.get_doc(
 			{"doctype": common.CONVERSATION, "channel": self.channel.name, "participant_id": psid}
 		).insert(ignore_permissions=True)
-		self.assertEqual(unnamed.participant_name, psid)
+		self.assertEqual(unnamed.participant_name, f"Messenger contact {psid[-4:]}")
 		page_id = new_id()
 		channel = frappe.get_doc({"doctype": common.CHANNEL, "page_id": page_id, "access_token": PAGE_TOKEN}).insert(
 			ignore_permissions=True
 		)
-		self.assertEqual(channel.page_name, page_id)
-		for doctype, title_field in ((common.CONVERSATION, "participant_name"), (common.CHANNEL, "page_name")):
+		self.assertFalse(channel.page_name)
+		self.assertEqual(channel.title, f"Page {page_id[-4:]} (Messenger)")
+		self.assertEqual(self.channel.title, "Test Page (Messenger)")
+		for doctype, title_field in (
+			(common.CONVERSATION, "participant_name"),
+			(common.CHANNEL, "title"),
+			(common.WEBHOOK_EVENT, "title"),
+		):
 			meta = frappe.get_meta(doctype)
 			self.assertEqual((meta.title_field, meta.show_title_field_in_link), (title_field, 1))
-		self.assertEqual(frappe.db.get_value(common.CHANNEL, self.channel.name, "page_name"), "Test Page")
+
+		self.profile()
+		event = frappe.get_doc(common.WEBHOOK_EVENT, self.deliver(self.payload(self.text_event("hi"))))
+		self.assertRegex(event.title, r"^page/message · Test Page \(Messenger\) · \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+		stranger = self.payload(self.text_event("hi"))
+		stranger["entry"][0]["id"] = "42"
+		for payload, title in (
+			(json.dumps(stranger), r"^page/message · 42 · "),
+			("not json", r"^unreadable · no Page · "),
+		):
+			stored = frappe.get_doc({"doctype": common.WEBHOOK_EVENT, "payload": payload}).insert(
+				ignore_permissions=True
+			)
+			self.assertRegex(stored.title, title)
 
 	# ------------------------------------------------------------ lead origin (crm_multi_company's fields)
 

@@ -30,6 +30,11 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   `meta_conversation`. CRM's Activity timeline shows them (rendered as email cards; CRM has no tab extension point,
   and the operator chose no fork, 2026-11-23). CRM's own Communication hooks reopen or mark leads Replied.
 - **Meta Webhook Event**: every verified POST is stored raw before processing, so nothing is lost when a job is.
+  Titled "<object/event kinds> · <channel title> · <received>" (`events.summary`, which never raises).
+- **Titles** (Frappe Development Manager's run-9 review): every doctype has a `title_field` with
+  `show_title_field_in_link`. A channel is "<Page name> (<platform>)", or "Page <last 4 of the Page ID>" while no
+  name is entered. A person Meta won't name is "Messenger contact <last 4 of the PSID>" (`common.unknown_name`),
+  on the conversation and the lead alike.
 
 ## Code
 
@@ -57,7 +62,7 @@ stored.
 ## Testing
 
 The gate is `tools/ci.sh`, the *Frappe App Testing Standard*'s reference script (from frappe-new-home-warranty
-6f47456; change only its knob block, propose anything else to Frappe Development Manager). It lints, builds a
+78d61fc, the r3 reference: prod-parity image by ID, PINS check; change only its knob block, propose anything else to Frappe Development Manager). It lints, builds a
 throwaway bench at prod's frappe/erpnext/payments pins plus Frappe CRM (the Zephyrex fork, `DEPS`), installs,
 migrates twice, runs the site tests (`meta_messaging/**/test_*.py`) and the pure suite (`tests/`) with 100% line and
 branch coverage, then uninstalls. Forgejo runs it from `.forgejo/workflows/ci.yml`; on a build runner,

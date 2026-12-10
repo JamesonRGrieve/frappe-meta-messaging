@@ -23,6 +23,15 @@ SALES_ROLES = ("System Manager", "Sales Manager", "Sales User")
 REALTIME_EVENT = "meta_messaging_message"
 PREVIEW_CHARS = 140
 BYTES_PER_MB = 1024 * 1024
+# A person whose name Meta withholds, and a Page with no name entered, are shown by the end of their ID.
+UNKNOWN_NAME = "Messenger contact {0}"
+UNNAMED_PAGE = "Page {0}"
+ID_TAIL_CHARS = 4
+
+
+def unknown_name(psid: str) -> str:
+	return UNKNOWN_NAME.format(psid[-ID_TAIL_CHARS:])
+
 
 # Tests swap the HTTP transport for a recorded one (see tests in the doctype folders).
 _graph_client: GraphClient | None = None
