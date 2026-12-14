@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Graph client against a recording transport that answers with the documented response shapes."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from typing import Any
+
 import pytest
 import requests
 
@@ -13,16 +18,18 @@ TOKEN = "page-token-secret"
 
 
 class Recorder:
-	def __init__(self, *responses):
+	def __init__(self, *responses: Response) -> None:
 		self.responses = list(responses)
-		self.calls = []
+		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, Any] | None, float]] = []
 
-	def __call__(self, method, url, params, body, timeout):
+	def __call__(
+		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, Any] | None, timeout: float
+	) -> Response:
 		self.calls.append((method, url, dict(params), body, timeout))
 		return self.responses.pop(0)
 
 
-def test_send_text_request_and_result():
+def test_send_text_request_and_result() -> None:
 	transport = Recorder(Response(200, {"recipient_id": PSID, "message_id": "m_AG5Hz2U"}))
 	result = GraphClient(transport=transport).send_text(PAGE, TOKEN, PSID, "Hello, world!")
 	assert result == SendResult(recipient_id=PSID, message_id="m_AG5Hz2U")
@@ -34,13 +41,13 @@ def test_send_text_request_and_result():
 	assert timeout > 0
 
 
-def test_send_reply_carries_reply_to():
+def test_send_reply_carries_reply_to() -> None:
 	transport = Recorder(Response(200, {"recipient_id": PSID, "message_id": "m_2"}))
 	GraphClient(transport=transport).send_text(PAGE, TOKEN, PSID, "yes", reply_to_mid="m_1")
 	assert transport.calls[0][3]["reply_to"] == {"mid": "m_1"}
 
 
-def test_send_attachment_by_url():
+def test_send_attachment_by_url() -> None:
 	transport = Recorder(Response(200, {"recipient_id": PSID, "message_id": "m_3"}))
 	GraphClient(transport=transport).send_attachment_url(PAGE, TOKEN, PSID, "image", "https://x/y.jpg")
 	assert transport.calls[0][3]["message"] == {
@@ -50,7 +57,7 @@ def test_send_attachment_by_url():
 		GraphClient(transport=Recorder()).send_attachment_url(PAGE, TOKEN, PSID, "sticker", "https://x")
 
 
-def test_graph_error_carries_meta_message_and_codes_but_not_token():
+def test_graph_error_carries_meta_message_and_codes_but_not_token() -> None:
 	transport = Recorder(
 		Response(
 			400,
@@ -71,14 +78,14 @@ def test_graph_error_carries_meta_message_and_codes_but_not_token():
 	assert TOKEN not in str(caught.value)
 
 
-def test_error_without_body_and_missing_message_id():
+def test_error_without_body_and_missing_message_id() -> None:
 	with pytest.raises(GraphError, match="HTTP 502"):
 		GraphClient(transport=Recorder(Response(502, None))).send_text(PAGE, TOKEN, PSID, "hi")
 	with pytest.raises(GraphError, match="no message id"):
 		GraphClient(transport=Recorder(Response(200, {"recipient_id": PSID}))).send_text(PAGE, TOKEN, PSID, "hi")
 
 
-def test_user_profile_fields_and_empty_profile():
+def test_user_profile_fields_and_empty_profile() -> None:
 	transport = Recorder(Response(200, {"first_name": "Ada", "last_name": "Lovelace", "id": PSID}), Response(200, {}))
 	client = GraphClient(api_version="v26.0", transport=transport)
 	assert client.user_profile(PSID, TOKEN) == {"first_name": "Ada", "last_name": "Lovelace"}
@@ -88,10 +95,10 @@ def test_user_profile_fields_and_empty_profile():
 	assert params == {"fields": "first_name,last_name", "access_token": TOKEN}
 
 
-def test_download_goes_through_the_downloader():
-	seen = []
+def test_download_goes_through_the_downloader() -> None:
+	seen: list[tuple[str, int]] = []
 
-	def downloader(url, max_bytes, timeout):
+	def downloader(url: str, max_bytes: int, timeout: float) -> Download:
 		seen.append((url, max_bytes))
 		return Download(b"png", "image/png")
 
@@ -99,7 +106,7 @@ def test_download_goes_through_the_downloader():
 	assert seen == [("https://cdn/x.png", 10)]
 
 
-def test_profile_that_is_not_an_object_is_empty():
+def test_profile_that_is_not_an_object_is_empty() -> None:
 	assert GraphClient(transport=Recorder(Response(200, None))).user_profile(PSID, TOKEN) == {}
 
 
@@ -107,37 +114,44 @@ def test_profile_that_is_not_an_object_is_empty():
 
 
 class FakeReply:
-	def __init__(self, status=200, body=b"", json_body=None, headers=None, error=None):
+	def __init__(
+		self,
+		status: int = 200,
+		body: bytes = b"",
+		json_body: object = None,
+		headers: dict[str, str] | None = None,
+		error: Exception | None = None,
+	) -> None:
 		self.status_code = status
 		self.body = body
 		self.json_body = json_body
 		self.headers = headers or {}
 		self.error = error
 
-	def json(self):
+	def json(self) -> object:
 		if self.json_body is None:
 			raise ValueError("not JSON")
 		return self.json_body
 
-	def raise_for_status(self):
+	def raise_for_status(self) -> None:
 		if self.error:
 			raise self.error
 
-	def iter_content(self, size):
+	def iter_content(self, size: int) -> Iterator[bytes]:
 		assert size == graph.DOWNLOAD_CHUNK_BYTES
 		yield from (self.body[i : i + 2] for i in range(0, len(self.body), 2))
 
-	def __enter__(self):
+	def __enter__(self) -> FakeReply:
 		return self
 
-	def __exit__(self, *exc):
+	def __exit__(self, *exc: object) -> bool:
 		return False
 
 
-def test_requests_transport_sends_json_and_parses_the_reply(monkeypatch):
-	seen = []
+def test_requests_transport_sends_json_and_parses_the_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+	seen: list[tuple[str, str, object, object, float]] = []
 
-	def request(method, url, params, json, timeout):
+	def request(method: str, url: str, params: object, json: object, timeout: float) -> FakeReply:
 		seen.append((method, url, params, json, timeout))
 		return FakeReply(200, json_body={"message_id": "m"})
 
@@ -147,13 +161,13 @@ def test_requests_transport_sends_json_and_parses_the_reply(monkeypatch):
 	assert seen == [("POST", "https://graph/x", {"access_token": TOKEN}, {"a": 1}, 5)]
 
 
-def test_requests_transport_reply_without_json(monkeypatch):
+def test_requests_transport_reply_without_json(monkeypatch: pytest.MonkeyPatch) -> None:
 	monkeypatch.setattr(requests, "request", lambda *args, **kwargs: FakeReply(502))
 	assert graph.requests_transport("GET", "https://graph/x", {}, None, 5) == Response(502, None)
 
 
-def test_requests_transport_failure_hides_the_token(monkeypatch):
-	def request(*args, **kwargs):
+def test_requests_transport_failure_hides_the_token(monkeypatch: pytest.MonkeyPatch) -> None:
+	def request(*args: object, **kwargs: object) -> FakeReply:
 		raise requests.ConnectionError(f"https://graph/x?access_token={TOKEN}")
 
 	monkeypatch.setattr(requests, "request", request)
@@ -163,19 +177,19 @@ def test_requests_transport_failure_hides_the_token(monkeypatch):
 	assert TOKEN not in str(raised.value)
 
 
-def test_requests_downloader_streams_within_the_limit(monkeypatch):
+def test_requests_downloader_streams_within_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 	reply = FakeReply(body=b"abcde", headers={"Content-Type": "image/png"})
 	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: reply)
 	assert graph.requests_downloader("https://cdn/x.png", 5, 5) == Download(b"abcde", "image/png")
 
 
-def test_requests_downloader_stops_past_the_limit(monkeypatch):
+def test_requests_downloader_stops_past_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: FakeReply(body=b"abcdef"))
 	with pytest.raises(graph.DownloadTooLarge):
 		graph.requests_downloader("https://cdn/x.png", 3, 5)
 
 
-def test_requests_downloader_http_error_is_a_graph_error(monkeypatch):
+def test_requests_downloader_http_error_is_a_graph_error(monkeypatch: pytest.MonkeyPatch) -> None:
 	reply = FakeReply(404, error=requests.HTTPError("404 for https://cdn/x.png?sig=secret"))
 	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: reply)
 	with pytest.raises(GraphError, match=r"Could not download the attachment \(HTTPError\)"):

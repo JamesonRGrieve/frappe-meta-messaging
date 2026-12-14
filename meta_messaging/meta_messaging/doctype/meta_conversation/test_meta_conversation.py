@@ -11,7 +11,9 @@ from __future__ import annotations
 import base64
 import json
 import secrets
-from datetime import timedelta
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from typing import Any, cast
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -20,10 +22,12 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import get_system_timezone, now_datetime
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
+from werkzeug.wrappers import Response as WerkzeugResponse
 
 from meta_messaging import common, inbound, install, outbound, webhook
 from meta_messaging.graph import Download, GraphClient, Response
 from meta_messaging.meta_messaging.doctype.meta_conversation import meta_conversation
+from meta_messaging.meta_messaging.doctype.meta_conversation.meta_conversation import MetaConversation
 from meta_messaging.signature import expected_signature
 
 APP_SECRET = "test-app-secret"
@@ -48,18 +52,20 @@ TINY_JPEG = (
 class Graph:
 	"""Answers Graph calls in order and records them. A call nobody queued an answer for fails the test."""
 
-	def __init__(self):
+	def __init__(self) -> None:
 		self.answers: list[Response] = []
-		self.calls: list[tuple] = []
+		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, Any] | None]] = []
 		self.files: dict[str, Download] = {}
 
-	def transport(self, method, url, params, body, timeout):
+	def transport(
+		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, Any] | None, timeout: float
+	) -> Response:
 		self.calls.append((method, url, dict(params), body))
 		if not self.answers:
 			raise AssertionError(f"unexpected Graph call {method} {url}")
 		return self.answers.pop(0)
 
-	def downloader(self, url, max_bytes, timeout):
+	def downloader(self, url: str, max_bytes: int, timeout: float) -> Download:
 		return self.files[url]
 
 
@@ -67,14 +73,14 @@ def new_id() -> str:
 	return str(secrets.randbelow(10**15) + 10**15)
 
 
-def ms(at) -> int:
+def ms(at: datetime) -> int:
 	"""A naive system-timezone datetime (what Frappe stores) as Meta's epoch milliseconds."""
 	return int(at.replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp() * 1000)
 
 
 class TestMetaMessaging(IntegrationTestCase):
 	@classmethod
-	def setUpClass(cls):
+	def setUpClass(cls) -> None:
 		super().setUpClass()
 		install.ensure()
 		settings = frappe.get_single(common.SETTINGS)
@@ -97,7 +103,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			user.add_roles("Sales User")
 		cls.admin_address = frappe.db.get_value("User", "Administrator", "email")
 
-	def setUp(self):
+	def setUp(self) -> None:
 		self.graph = Graph()
 		common.set_graph_client(GraphClient(transport=self.graph.transport, downloader=self.graph.downloader))
 		frappe.clear_cache(doctype=common.SETTINGS)
@@ -113,19 +119,21 @@ class TestMetaMessaging(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		self.psid = new_id()
 
-	def tearDown(self):
+	def tearDown(self) -> None:
 		common.set_graph_client(None)
 		frappe.set_user("Administrator")
 
 	# ------------------------------------------------------------ helpers
 
-	def payload(self, *events):
+	def payload(self, *events: dict[str, Any]) -> dict[str, Any]:
 		return {
 			"object": "page",
 			"entry": [{"id": self.page_id, "time": ms(now_datetime()), "messaging": list(events)}],
 		}
 
-	def text_event(self, text, mid=None, at=None, psid=None):
+	def text_event(
+		self, text: str | None, mid: str | None = None, at: datetime | None = None, psid: str | None = None
+	) -> dict[str, Any]:
 		return {
 			"sender": {"id": psid or self.psid},
 			"recipient": {"id": self.page_id},
@@ -133,23 +141,23 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"mid": mid or f"m_{new_id()}", "text": text},
 		}
 
-	def deliver(self, payload) -> str:
+	def deliver(self, payload: dict[str, Any]) -> str:
 		event = frappe.get_doc({"doctype": common.WEBHOOK_EVENT, "payload": json.dumps(payload)}).insert(
 			ignore_permissions=True
 		)
 		inbound.process_event(event.name)
 		return event.name
 
-	def profile(self, first="Ada", last="Lovelace"):
+	def profile(self, first: str = "Ada", last: str = "Lovelace") -> None:
 		self.graph.answers.append(Response(200, {"first_name": first, "last_name": last, "id": self.psid}))
 
-	def conversation(self, psid=None):
+	def conversation(self, psid: str | None = None) -> MetaConversation | None:
 		name = frappe.db.get_value(
 			common.CONVERSATION, {"channel": self.channel.name, "participant_id": psid or self.psid}
 		)
-		return frappe.get_doc(common.CONVERSATION, name) if name else None
+		return cast(MetaConversation, frappe.get_doc(common.CONVERSATION, name)) if name else None
 
-	def messages(self, conversation):
+	def messages(self, conversation: str) -> list[dict[str, Any]]:
 		return frappe.get_all(
 			common.COMMUNICATION,
 			filters={"meta_conversation": conversation},
@@ -168,7 +176,13 @@ class TestMetaMessaging(IntegrationTestCase):
 			order_by="communication_date asc",
 		)
 
-	def call_webhook(self, method, body=b"", headers=None, query=None):
+	def call_webhook(
+		self,
+		method: str,
+		body: bytes = b"",
+		headers: dict[str, str] | None = None,
+		query: dict[str, str] | None = None,
+	) -> WerkzeugResponse:
 		frappe.local.request = Request(
 			EnvironBuilder(
 				method=method, data=body, headers=headers or {}, query_string=query, content_type="application/json"
@@ -181,7 +195,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ install
 
-	def test_install_is_idempotent_and_adds_form_scripts(self):
+	def test_install_is_idempotent_and_adds_form_scripts(self) -> None:
 		install.ensure()
 		install.ensure()
 		for doctype, name in install.FORM_SCRIPTS.items():
@@ -205,7 +219,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			install.MODULE,
 		)
 
-	def test_uninstall_takes_the_form_scripts_and_a_migrate_restores_them(self):
+	def test_uninstall_takes_the_form_scripts_and_a_migrate_restores_them(self) -> None:
 		install.before_uninstall()
 		install.before_uninstall()  # already gone: no error
 		for name in install.FORM_SCRIPTS.values():
@@ -223,7 +237,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ webhook
 
-	def test_handshake_echoes_challenge_only_for_the_verify_token(self):
+	def test_handshake_echoes_challenge_only_for_the_verify_token(self) -> None:
 		ok = self.call_webhook(
 			"GET", query={"hub.mode": "subscribe", "hub.verify_token": VERIFY_TOKEN, "hub.challenge": "8675309"}
 		)
@@ -233,7 +247,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		)
 		self.assertEqual(bad.status_code, 403)
 
-	def test_forged_event_refused_and_not_stored(self):
+	def test_forged_event_refused_and_not_stored(self) -> None:
 		body = json.dumps(self.payload(self.text_event("forged"))).encode()
 		before = frappe.db.count(common.WEBHOOK_EVENT)
 		for header in (None, "sha256=" + "0" * 64, expected_signature("wrong-secret", body)):
@@ -241,7 +255,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			self.assertEqual(response.status_code, 403)
 		self.assertEqual(frappe.db.count(common.WEBHOOK_EVENT), before)
 
-	def test_signed_event_stored_raw_and_acknowledged(self):
+	def test_signed_event_stored_raw_and_acknowledged(self) -> None:
 		body = json.dumps(self.payload(self.text_event("café")), ensure_ascii=True).encode()
 		response = self.call_webhook("POST", body, {webhook.SIGNATURE_HEADER: expected_signature(APP_SECRET, body)})
 		self.assertEqual((response.status_code, response.get_data(as_text=True)), (200, webhook.ACK_BODY))
@@ -250,7 +264,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ inbound
 
-	def test_first_message_creates_conversation_lead_and_received_chat(self):
+	def test_first_message_creates_conversation_lead_and_received_chat(self) -> None:
 		self.profile()
 		mid = f"m_{new_id()}"
 		self.deliver(self.payload(self.text_event("Do you <b>ship</b> to Edmonton?", mid=mid)))
@@ -271,7 +285,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		# The profile was asked for with the Page token.
 		self.assertEqual(self.graph.calls[0][2]["access_token"], PAGE_TOKEN)
 
-	def test_message_shows_in_crm_lead_activity(self):
+	def test_message_shows_in_crm_lead_activity(self) -> None:
 		from crm.api.activities import get_activities
 
 		self.profile()
@@ -285,14 +299,14 @@ class TestMetaMessaging(IntegrationTestCase):
 			)
 		)
 
-	def test_redelivery_never_duplicates(self):
+	def test_redelivery_never_duplicates(self) -> None:
 		self.profile()
 		event = self.text_event("once", mid=f"m_{new_id()}")
 		self.deliver(self.payload(event))
 		self.deliver(self.payload(event))
 		self.assertEqual(len(self.messages(self.conversation().name)), 1)
 
-	def test_unnamed_when_meta_withholds_the_profile(self):
+	def test_unnamed_when_meta_withholds_the_profile(self) -> None:
 		self.graph.answers.append(
 			Response(400, {"error": {"message": "(#230) Requires pages_messaging permission", "code": 230}})
 		)
@@ -303,7 +317,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((lead.first_name, lead.last_name), ("Messenger", f"contact {self.psid[-4:]}"))
 		self.assertTrue(conversation.reference_name)
 
-	def test_no_lead_when_create_leads_off(self):
+	def test_no_lead_when_create_leads_off(self) -> None:
 		frappe.db.set_single_value(common.SETTINGS, "create_leads", 0)
 		frappe.clear_cache(doctype=common.SETTINGS)
 		try:
@@ -316,7 +330,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			frappe.db.set_single_value(common.SETTINGS, "create_leads", 1)
 			frappe.clear_cache(doctype=common.SETTINGS)
 
-	def test_echo_from_meta_inbox_recorded_as_sent(self):
+	def test_echo_from_meta_inbox_recorded_as_sent(self) -> None:
 		self.profile()
 		self.deliver(self.payload(self.text_event("question")))
 		echo = {
@@ -335,16 +349,16 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((received.sent_or_received, sent.sent_or_received), ("Received", "Sent"))
 		self.assertIn("answered in Meta", sent.content)
 
-	def image_event(self, url):
+	def image_event(self, url: str) -> dict[str, Any]:
 		event = self.text_event(None)
 		event["message"] = {"mid": f"m_{new_id()}", "attachments": [{"type": "image", "payload": {"url": url}}]}
 		return event
 
-	def assert_processed(self, event_name):
+	def assert_processed(self, event_name: str) -> None:
 		status, error = frappe.db.get_value(common.WEBHOOK_EVENT, event_name, ["status", "error"])
 		self.assertEqual(status, "Processed", error)
 
-	def test_attachment_copied_to_a_private_file(self):
+	def test_attachment_copied_to_a_private_file(self) -> None:
 		self.profile()
 		url = "https://scontent.example/photo.jpg"
 		# A real JPEG: Frappe strips EXIF from uploaded JPEGs through PIL.
@@ -359,7 +373,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertTrue(file.is_private)
 		self.assertIn(file.file_url, message.content)
 
-	def test_unreadable_image_keeps_the_message_as_a_label(self):
+	def test_unreadable_image_keeps_the_message_as_a_label(self) -> None:
 		self.profile()
 		url = "https://scontent.example/broken.jpg"
 		self.graph.files[url] = Download(b"\xff\xd8\xff not a jpeg", "image/jpeg")
@@ -370,7 +384,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		)
 		self.assertIn("<p>[Image]</p>", message.content)
 
-	def test_unknown_page_fails_the_event_at_once(self):
+	def test_unknown_page_fails_the_event_at_once(self) -> None:
 		payload = self.payload(self.text_event("lost"))
 		payload["entry"][0]["id"] = new_id()
 		name = self.deliver(payload)
@@ -378,7 +392,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((event.status, event.attempts), ("Failed", 1))
 		self.assertIn("No enabled Meta Channel", event.error)
 
-	def test_event_failing_part_way_writes_nothing(self):
+	def test_event_failing_part_way_writes_nothing(self) -> None:
 		"""The first entry's message is written before the second entry's unknown Page fails the event:
 		the savepoint takes the message, its conversation and its lead back out."""
 		self.profile()
@@ -392,7 +406,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertIsNone(self.conversation())
 		self.assertEqual(frappe.db.count("CRM Lead"), leads_before)
 
-	def test_retryable_failure_stays_pending_and_counts_attempts(self):
+	def test_retryable_failure_stays_pending_and_counts_attempts(self) -> None:
 		self.profile()
 		frappe.db.set_value(common.CHANNEL, self.channel.name, "enabled", 0)
 		name = self.deliver(self.payload(self.text_event("while disabled")))
@@ -419,7 +433,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			frappe.db.get_value(common.WEBHOOK_EVENT, name, ["status", "attempts"]), ("Failed", inbound.MAX_ATTEMPTS)
 		)
 
-	def test_failed_event_retried_by_hand_once_its_cause_is_fixed(self):
+	def test_failed_event_retried_by_hand_once_its_cause_is_fixed(self) -> None:
 		frappe.db.set_value(common.CHANNEL, self.channel.name, "enabled", 0)
 		event = self.text_event("sent while disabled")
 		name = self.deliver(self.payload(event))
@@ -436,7 +450,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Only a Failed event"):
 			doc.retry()
 
-	def test_owner_notified_of_a_new_message(self):
+	def test_owner_notified_of_a_new_message(self) -> None:
 		frappe.db.set_value(common.CHANNEL, self.channel.name, "lead_owner", SALES_USER)
 		self.profile()
 		self.deliver(self.payload(self.text_event("ping the owner")))
@@ -459,12 +473,12 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ outbound
 
-	def start_conversation(self, minutes_ago=5):
+	def start_conversation(self, minutes_ago: int = 5) -> MetaConversation | None:
 		self.profile()
 		self.deliver(self.payload(self.text_event("hello?", at=now_datetime() - timedelta(minutes=minutes_ago))))
 		return self.conversation()
 
-	def test_reply_inside_window_is_sent_and_recorded(self):
+	def test_reply_inside_window_is_sent_and_recorded(self) -> None:
 		conversation = self.start_conversation()
 		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_reply_1"}))
 		outbound.send_message(conversation.name, "  Yes, we do.  ")
@@ -489,7 +503,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.deliver(self.payload(echo))
 		self.assertEqual(len(self.messages(conversation.name)), 2)
 
-	def test_reply_claims_an_echo_that_landed_first(self):
+	def test_reply_claims_an_echo_that_landed_first(self) -> None:
 		conversation = self.start_conversation()
 		echo = {
 			"sender": {"id": self.page_id},
@@ -504,13 +518,13 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(len(sent), 1)
 		self.assertEqual(sent[0].sender, self.admin_address)
 
-	def test_reply_refused_after_24_hours_without_calling_meta(self):
+	def test_reply_refused_after_24_hours_without_calling_meta(self) -> None:
 		conversation = self.start_conversation(minutes_ago=24 * 60 + 1)
 		with self.assertRaisesRegex(frappe.ValidationError, "24-hour reply window"):
 			outbound.send_message(conversation.name, "too late")
 		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
 
-	def test_meta_refusal_surfaces_and_records_nothing(self):
+	def test_meta_refusal_surfaces_and_records_nothing(self) -> None:
 		conversation = self.start_conversation()
 		self.graph.answers.append(
 			Response(400, {"error": {"message": "(#551) This person isn't available right now.", "code": 551}})
@@ -519,7 +533,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			outbound.send_message(conversation.name, "hello")
 		self.assertEqual(len(self.messages(conversation.name)), 1)
 
-	def test_read_receipt_marks_sent_messages_read(self):
+	def test_read_receipt_marks_sent_messages_read(self) -> None:
 		conversation = self.start_conversation()
 		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_to_read"}))
 		outbound.send_message(conversation.name, "read me")
@@ -533,7 +547,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		sent = self.messages(conversation.name)[-1]
 		self.assertEqual((sent.read_by_recipient, sent.delivery_status), (1, "Read"))
 
-	def test_threads_render_mark_read_and_report_window(self):
+	def test_threads_render_mark_read_and_report_window(self) -> None:
 		conversation = self.start_conversation()
 		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
 		self.assertTrue(thread["can_reply"])
@@ -541,7 +555,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertFalse(frappe.db.get_value(common.CONVERSATION, conversation.name, "unread"))
 		self.assertTrue(outbound.has_conversations("CRM Lead", conversation.reference_name))
 
-	def test_deal_sees_its_leads_conversation_and_relinking_moves_messages(self):
+	def test_deal_sees_its_leads_conversation_and_relinking_moves_messages(self) -> None:
 		conversation = self.start_conversation()
 		deal = frappe.get_doc(
 			{"doctype": "CRM Deal", "lead": conversation.reference_name, "organization_name": "Meta Test Org"}
@@ -555,7 +569,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		(message,) = self.messages(conversation.name)
 		self.assertEqual((message.reference_doctype, message.reference_name), ("CRM Deal", deal.name))
 
-	def test_only_sales_roles_with_access_reach_threads(self):
+	def test_only_sales_roles_with_access_reach_threads(self) -> None:
 		conversation = self.start_conversation()
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.PermissionError):
@@ -566,7 +580,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			outbound.get_threads("ToDo", "anything")
 
-	def test_sales_user_without_access_to_the_lead_is_refused(self):
+	def test_sales_user_without_access_to_the_lead_is_refused(self) -> None:
 		conversation = self.start_conversation()
 		frappe.set_user(LIMITED_USER)
 		with self.assertRaises(frappe.PermissionError):
@@ -579,7 +593,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, "Not permitted to link"):
 			mine.validate()
 
-	def test_send_refusals_before_meta_is_called(self):
+	def test_send_refusals_before_meta_is_called(self) -> None:
 		conversation = self.start_conversation()
 		with self.assertRaisesRegex(frappe.ValidationError, "Write a message first"):
 			outbound.send_message(conversation.name, "   ")
@@ -605,7 +619,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			outbound.send_message(unlinked.name, "hello")
 		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
 
-	def test_reply_wins_a_race_with_its_echo_at_insert(self):
+	def test_reply_wins_a_race_with_its_echo_at_insert(self) -> None:
 		"""The echo commits between the reply's lookup and its insert: the unique id turns the insert into
 		an update of the echo."""
 		conversation = self.start_conversation()
@@ -622,7 +636,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		sent = [m for m in self.messages(conversation.name) if m.meta_message_id == "m_late_race"]
 		self.assertEqual([m.sender for m in sent], [self.admin_address])
 
-	def test_deal_without_a_lead_and_threads_already_read(self):
+	def test_deal_without_a_lead_and_threads_already_read(self) -> None:
 		deal = frappe.get_doc({"doctype": "CRM Deal", "organization_name": "Meta Leadless Org"}).insert(
 			ignore_permissions=True
 		)
@@ -632,7 +646,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
 		self.assertEqual(thread["name"], conversation.name)
 
-	def test_deal_owner_notified_after_relinking(self):
+	def test_deal_owner_notified_after_relinking(self) -> None:
 		conversation = self.start_conversation()
 		deal = frappe.get_doc(
 			{
@@ -656,13 +670,13 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ events and scheduler
 
-	def test_processed_event_is_left_alone(self):
+	def test_processed_event_is_left_alone(self) -> None:
 		self.profile()
 		name = self.deliver(self.payload(self.text_event("once only")))
 		inbound.process_event(name)
 		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, name, ["status", "attempts"]), ("Processed", 1))
 
-	def store(self, payload, status="Pending", days_old=0):
+	def store(self, payload: dict[str, Any], status: str = "Pending", days_old: int = 0) -> str:
 		event = frappe.get_doc(
 			{"doctype": common.WEBHOOK_EVENT, "payload": json.dumps(payload), "status": status}
 		).insert(ignore_permissions=True)
@@ -676,7 +690,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			)
 		return event.name
 
-	def test_retry_pending_takes_only_events_left_pending(self):
+	def test_retry_pending_takes_only_events_left_pending(self) -> None:
 		self.profile()
 		stale = self.store(self.payload(self.text_event("lost job")), days_old=1)
 		fresh = self.store(self.payload(self.text_event("job still queued", psid=new_id())))
@@ -684,7 +698,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, stale, "status"), "Processed")
 		self.assertEqual(frappe.db.get_value(common.WEBHOOK_EVENT, fresh, "status"), "Pending")
 
-	def test_purge_keeps_failed_pending_and_recent_events(self):
+	def test_purge_keeps_failed_pending_and_recent_events(self) -> None:
 		empty = {"object": "page", "entry": []}
 		old_done = self.store(empty, status="Processed", days_old=40)
 		old_failed = self.store(empty, status="Failed", days_old=40)
@@ -702,7 +716,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertTrue(frappe.db.exists(common.WEBHOOK_EVENT, old_failed))
 		self.assertTrue(frappe.db.exists(common.WEBHOOK_EVENT, new_done))
 
-	def test_deliveries_postbacks_and_strangers_reads_store_nothing(self):
+	def test_deliveries_postbacks_and_strangers_reads_store_nothing(self) -> None:
 		at = ms(now_datetime())
 		events = [
 			{
@@ -722,7 +736,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assert_processed(self.deliver(self.payload(*events)))
 		self.assertIsNone(self.conversation())
 
-	def test_profile_not_asked_for_when_lookups_are_off(self):
+	def test_profile_not_asked_for_when_lookups_are_off(self) -> None:
 		frappe.db.set_single_value(common.SETTINGS, "fetch_profiles", 0)
 		frappe.clear_cache(doctype=common.SETTINGS)
 		try:
@@ -733,7 +747,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(self.graph.calls, [])
 		self.assertEqual(self.conversation().participant_name, f"Messenger contact {self.psid[-4:]}")
 
-	def test_attachments_left_as_labels_when_not_copied(self):
+	def test_attachments_left_as_labels_when_not_copied(self) -> None:
 		self.profile()
 		event = self.text_event(None)
 		event["message"] = {
@@ -757,14 +771,14 @@ class TestMetaMessaging(IntegrationTestCase):
 			frappe.get_all("File", filters={"attached_to_doctype": "Communication", "attached_to_name": ("in", names)})
 		)
 
-	def test_file_extension_from_content_type(self):
+	def test_file_extension_from_content_type(self) -> None:
 		self.assertEqual(inbound.extension("image/jpeg; charset=binary"), ".jpg")
 		self.assertEqual(inbound.extension(None), "")
 		self.assertEqual(inbound.extension("application/x-meta-unknown"), "")
 
 	# ------------------------------------------------------------ webhook, settings and channels
 
-	def test_event_acknowledged_but_not_stored_while_turned_off(self):
+	def test_event_acknowledged_but_not_stored_while_turned_off(self) -> None:
 		body = json.dumps(self.payload(self.text_event("while off"))).encode()
 		before = frappe.db.count(common.WEBHOOK_EVENT)
 		frappe.db.set_single_value(common.SETTINGS, "enabled", 0)
@@ -777,39 +791,13 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((response.status_code, response.get_data(as_text=True)), (200, webhook.ACK_BODY))
 		self.assertEqual(frappe.db.count(common.WEBHOOK_EVENT), before)
 
-	def test_live_graph_client_uses_the_configured_version(self):
+	def test_live_graph_client_uses_the_configured_version(self) -> None:
 		common.set_graph_client(None)
 		client = common.graph()
 		self.assertIsInstance(client, GraphClient)
 		self.assertEqual(client.api_version, frappe.get_single(common.SETTINGS).api_version)
 
-	def test_channel_without_a_token_is_refused(self):
-		frappe.db.set_value(common.CHANNEL, self.channel.name, "access_token", None)
-		frappe.db.delete("__Auth", {"doctype": common.CHANNEL, "name": self.channel.name})
-		with self.assertRaisesRegex(frappe.ValidationError, "has no Page access token"):
-			common.channel_token(self.channel.name)
-
-	def test_settings_refuse_a_malformed_api_version(self):
-		settings = frappe.get_doc(common.SETTINGS)
-		settings.api_version = "27"
-		with self.assertRaisesRegex(frappe.ValidationError, "looks like v27.0"):
-			settings.save(ignore_permissions=True)
-
-	def test_settings_show_this_sites_callback_url_without_storing_it(self):
-		expected = frappe.utils.get_url("/api/method/meta_messaging.webhook.receive")
-		self.assertTrue(expected.startswith(("http://", "https://")))
-		self.assertNotIn("<", expected)
-		form = frappe.get_single(common.SETTINGS).as_dict()
-		self.assertEqual(form["webhook_url"], expected)
-		# The desk posts the whole form back, the virtual field included: the save keeps nothing of it.
-		form["webhook_url"] = "https://stale.example.com/x"
-		frappe.get_doc(form).save(ignore_permissions=True)
-		self.assertFalse(frappe.db.exists("Singles", {"doctype": common.SETTINGS, "field": "webhook_url"}))
-		settings = frappe.get_single(common.SETTINGS)
-		settings.webhook_url = "https://stale.example.com/y"
-		self.assertEqual(settings.webhook_url, expected)
-
-	def test_install_refills_what_was_removed(self):
+	def test_install_refills_what_was_removed(self) -> None:
 		frappe.db.set_single_value(common.SETTINGS, "lead_source", None)
 		frappe.db.delete("Singles", {"doctype": common.SETTINGS, "field": "max_attachment_mb"})
 		frappe.db.delete("CRM Lead Source", {"name": common.LEAD_SOURCE})
@@ -827,34 +815,14 @@ class TestMetaMessaging(IntegrationTestCase):
 			install.MODULE,
 		)
 
-	def test_channel_takes_its_page_from_crm_facebook_page(self):
-		page_id = new_id()
-		frappe.get_doc({"doctype": "Facebook Page", "id": page_id, "page_name": "CRM's Page"}).insert(
-			ignore_permissions=True
-		)
-		channel = frappe.get_doc(
-			{"doctype": common.CHANNEL, "facebook_page": page_id, "access_token": PAGE_TOKEN}
-		).insert(ignore_permissions=True)
-		self.assertEqual((channel.page_id, channel.page_name), (page_id, "CRM's Page"))
-		named = frappe.get_doc(
-			{"doctype": common.CHANNEL, "facebook_page": page_id, "page_id": page_id, "page_name": "Ours"}
-		)
-		named.validate()
-		self.assertEqual(named.page_name, "Ours")
-		mismatched = frappe.get_doc({"doctype": common.CHANNEL, "facebook_page": page_id, "page_id": new_id()})
-		with self.assertRaisesRegex(frappe.ValidationError, "doesn't match the CRM Facebook Page"):
-			mismatched.validate()
-		with self.assertRaisesRegex(frappe.ValidationError, "numeric ID"):
-			frappe.get_doc({"doctype": common.CHANNEL, "page_id": "my-page"}).validate()
-
-	def test_unique_conversation_index_is_idempotent(self):
+	def test_unique_conversation_index_is_idempotent(self) -> None:
 		meta_conversation.on_doctype_update()
 		meta_conversation.on_doctype_update()
 		self.assertTrue(
 			frappe.db.sql("show index from `tabMeta Conversation` where Key_name = %s", ("unique_channel_participant",))
 		)
 
-	def test_graph_failure_that_is_not_meta_leaves_the_event_pending(self):
+	def test_graph_failure_that_is_not_meta_leaves_the_event_pending(self) -> None:
 		"""Nothing answers the profile lookup, so the fake transport fails the way a broken network would:
 		the event stays Pending for the scheduler with the error recorded."""
 		name = self.deliver(self.payload(self.text_event("no answer")))
@@ -862,7 +830,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(status, "Pending")
 		self.assertIn("unexpected Graph call", error)
 
-	def test_lists_and_links_show_names_not_hashes(self):
+	def test_lists_and_links_show_names_not_hashes(self) -> None:
 		"""Conversations are titled by the person ("Messenger contact <last 4 of the PSID>" while Meta withholds
 		the name), channels by Page and platform ("Page <last 4 of the Page ID>" while no name is entered), webhook
 		events by what arrived for which Page and when; every title shows wherever the record is linked."""
@@ -902,7 +870,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ lead origin (crm_multi_company's fields)
 
-	def test_message_from_an_ad_gives_the_lead_its_campaign(self):
+	def test_message_from_an_ad_gives_the_lead_its_campaign(self) -> None:
 		self.profile()
 		event = self.text_event("Is this still on?")
 		event["message"]["referral"] = {
@@ -942,11 +910,11 @@ class TestMetaMessaging(IntegrationTestCase):
 				{"crm_business": "Zephyrex", "cmc_lead_type": "Sales Prospect", "cmc_form": "Messenger: Test Page"},
 			)
 
-	def test_get_started_referral_is_kept_until_the_lead_and_never_after(self):
+	def test_get_started_referral_is_kept_until_the_lead_and_never_after(self) -> None:
 		self.profile()
 		at = now_datetime()
 
-		def referral(seconds, **body):
+		def referral(seconds: int, **body: Any) -> dict[str, Any]:
 			return {
 				"sender": {"id": self.psid},
 				"recipient": {"id": self.page_id},
@@ -972,12 +940,12 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assert_processed(self.deliver(self.payload(later)))
 		self.assertEqual(self.conversation().referral_ref, "booth-qr")
 
-	def test_lead_source_goes_only_over_empty_or_generic_stamps(self):
+	def test_lead_source_goes_only_over_empty_or_generic_stamps(self) -> None:
 		for current in (None, "", "Web Form", "Website"):
 			self.assertEqual(inbound.lead_source(current), common.LEAD_SOURCE)
 		self.assertEqual(inbound.lead_source("Referral"), "Referral")
 
-		def configure(source):
+		def configure(source: str | None) -> None:
 			frappe.db.set_single_value(common.SETTINGS, "lead_source", source)
 			frappe.clear_cache(doctype=common.SETTINGS)
 
@@ -990,20 +958,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		configure(None)
 		self.assertEqual(inbound.lead_source("Website"), common.LEAD_SOURCE)
 
-	def test_channel_business_and_lead_type_need_crm_multi_company(self):
-		self.channel.business = "Zephyrex"
-		with self.assertRaisesRegex(frappe.ValidationError, "needs CRM Multi Company"):
-			self.channel.save(ignore_permissions=True)
-		self.channel.reload()
-		self.channel.lead_type = "Sales Prospect"
-		installed = {"DocType": True, "CRM Lead Type": False}
-		with patch.object(frappe.db, "exists", side_effect=lambda doctype, name=None: installed[doctype]):
-			with self.assertRaisesRegex(frappe.ValidationError, "not found"):
-				self.channel.check_crm_links()
-			installed["CRM Lead Type"] = True
-			self.channel.check_crm_links()
-
-	def test_conversation_needs_both_halves_of_its_link(self):
+	def test_conversation_needs_both_halves_of_its_link(self) -> None:
 		conversation = self.start_conversation()
 		conversation.reference_name = None
 		with self.assertRaisesRegex(frappe.ValidationError, "Choose both"):

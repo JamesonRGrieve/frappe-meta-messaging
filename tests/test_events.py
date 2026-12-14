@@ -2,6 +2,8 @@
 """Payload shapes follow Meta's Messenger webhook reference (messages, message_echoes,
 message_deliveries, message_reads)."""
 
+from typing import Any
+
 import pytest
 
 from meta_messaging.events import (
@@ -21,11 +23,11 @@ PAGE = "106708345432"
 PSID = "2209438295823758"
 
 
-def envelope(*events, key="messaging", page=PAGE):
+def envelope(*events: object, key: str = "messaging", page: str = PAGE) -> dict[str, Any]:
 	return {"object": "page", "entry": [{"id": page, "time": 1458692752478, key: list(events)}]}
 
 
-def test_text_message():
+def test_text_message() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{
@@ -46,7 +48,7 @@ def test_text_message():
 	)
 
 
-def test_message_with_attachments_reply_and_quick_reply():
+def test_message_with_attachments_reply_and_quick_reply() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{
@@ -77,7 +79,7 @@ def test_message_with_attachments_reply_and_quick_reply():
 	assert event.text is None
 
 
-def test_echo_reverses_sender_and_recipient():
+def test_echo_reverses_sender_and_recipient() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{
@@ -94,7 +96,7 @@ def test_echo_reverses_sender_and_recipient():
 	assert event.app_id == "26390203743090"
 
 
-def test_delivery_with_and_without_mids():
+def test_delivery_with_and_without_mids() -> None:
 	with_mids, without = parse_payload(
 		envelope(
 			{
@@ -115,7 +117,7 @@ def test_delivery_with_and_without_mids():
 	assert without == DeliveryEvent(PAGE, PSID, 11, 1458668856254, ())
 
 
-def test_read():
+def test_read() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{
@@ -129,7 +131,7 @@ def test_read():
 	assert event == ReadEvent(PAGE, PSID, 1458668856463, 1458668856253)
 
 
-def test_other_events_are_unhandled_not_dropped():
+def test_other_events_are_unhandled_not_dropped() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{"sender": {"id": PSID}, "recipient": {"id": PAGE}, "timestamp": 3, "postback": {"payload": "GET_STARTED"}}
@@ -147,7 +149,7 @@ AD_REFERRAL = {
 }
 
 
-def test_message_from_an_ad_carries_its_referral():
+def test_message_from_an_ad_carries_its_referral() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{
@@ -161,7 +163,7 @@ def test_message_from_an_ad_carries_its_referral():
 	assert event.referral == Referral(source="ADS", ref="spring-promo", ad_id="6045246247433")
 
 
-def test_referral_and_get_started_referral_are_referral_events():
+def test_referral_and_get_started_referral_are_referral_events() -> None:
 	link = {"sender": {"id": PSID}, "recipient": {"id": PAGE}, "timestamp": 5, "referral": {"source": "SHORTLINK"}}
 	get_started = {
 		"sender": {"id": PSID},
@@ -175,14 +177,14 @@ def test_referral_and_get_started_referral_are_referral_events():
 	]
 
 
-def test_referral_without_a_psid_is_unhandled():
+def test_referral_without_a_psid_is_unhandled() -> None:
 	(event,) = parse_payload(
 		envelope({"sender": {"user_ref": "u"}, "recipient": {"id": PAGE}, "timestamp": 7, "referral": {"ref": "x"}})
 	)
 	assert event == UnhandledEvent(PAGE, 7, ("referral",))
 
 
-def test_summary_names_object_pages_and_kinds():
+def test_summary_names_object_pages_and_kinds() -> None:
 	payload = {
 		"object": "page",
 		"entry": [
@@ -195,12 +197,12 @@ def test_summary_names_object_pages_and_kinds():
 	assert summary(payload) == ("page", (PAGE, "2"), ("message", "read"))
 
 
-def test_summary_of_anything_else_is_empty():
+def test_summary_of_anything_else_is_empty() -> None:
 	assert summary(None) == ("", (), ())
 	assert summary({"entry": "x"}) == ("", (), ())
 
 
-def test_standby_is_unhandled():
+def test_standby_is_unhandled() -> None:
 	(event,) = parse_payload(
 		envelope(
 			{"sender": {"id": PSID}, "recipient": {"id": PAGE}, "timestamp": 4, "message": {"mid": "m", "text": "x"}},
@@ -210,7 +212,7 @@ def test_standby_is_unhandled():
 	assert event == UnhandledEvent(PAGE, 4, ("standby",))
 
 
-def test_events_sorted_oldest_first_across_entries():
+def test_events_sorted_oldest_first_across_entries() -> None:
 	payload = {
 		"object": "page",
 		"entry": [
@@ -280,6 +282,6 @@ def test_events_sorted_oldest_first_across_entries():
 		({"object": "page", "entry": [{"id": PAGE, "messaging": "x"}]}, "messaging: not a list"),
 	],
 )
-def test_malformed_payloads_fail_loudly(payload, message):
+def test_malformed_payloads_fail_loudly(payload: object, message: str) -> None:
 	with pytest.raises(PayloadError, match=message.replace("[", r"\[").replace("]", r"\]")):
 		parse_payload(payload)

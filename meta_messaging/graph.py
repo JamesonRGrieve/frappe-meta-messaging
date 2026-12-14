@@ -49,7 +49,9 @@ Downloader = Callable[[str, int, float], Download]
 class GraphError(Exception):
 	"""A Graph API call that failed. ``message`` is Meta's text (safe to show staff); never the token."""
 
-	def __init__(self, message: str, code: int | None = None, subcode: int | None = None, status: int | None = None):
+	def __init__(
+		self, message: str, code: int | None = None, subcode: int | None = None, status: int | None = None
+	) -> None:
 		super().__init__(message)
 		self.message = message
 		self.code = code
@@ -120,7 +122,7 @@ class GraphClient:
 		api_version: str = DEFAULT_API_VERSION,
 		transport: Transport = requests_transport,
 		downloader: Downloader = requests_downloader,
-	):
+	) -> None:
 		self.api_version = api_version
 		self.transport = transport
 		self.downloader = downloader

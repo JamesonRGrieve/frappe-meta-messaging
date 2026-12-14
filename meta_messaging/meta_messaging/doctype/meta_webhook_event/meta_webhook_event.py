@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import json
+from datetime import datetime
 
 import frappe
 from frappe import _
@@ -18,7 +19,7 @@ def page_label(page_id: str) -> str:
 	return frappe.db.get_value(CHANNEL, {"page_id": page_id}, "title") or page_id
 
 
-def event_title(payload: str | None, received) -> str:
+def event_title(payload: str | None, received: datetime) -> str:
 	"""The event's label, "<object/event kinds> · <Page> · <received>": e.g. "page/message · Northwind Outdoor
 	(Messenger) · 2026-12-10 20:41:26". A payload that isn't JSON still gets one."""
 	try:
@@ -32,7 +33,23 @@ def event_title(payload: str | None, received) -> str:
 
 
 class MetaWebhookEvent(Document):
-	def before_insert(self):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		attempts: DF.Int
+		error: DF.SmallText | None
+		payload: DF.LongText | None
+		processed_at: DF.Datetime | None
+		status: DF.Literal["Pending", "Processed", "Failed"]
+		title: DF.Data | None
+	# end: auto-generated types
+
+	def before_insert(self) -> None:
 		self.title = event_title(self.payload, now_datetime())
 
 	@frappe.whitelist()

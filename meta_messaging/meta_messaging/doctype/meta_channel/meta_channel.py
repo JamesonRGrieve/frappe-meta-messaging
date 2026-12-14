@@ -10,7 +10,27 @@ CRM_LINKS = {"business": "CRM Business", "lead_type": "CRM Lead Type"}
 
 
 class MetaChannel(Document):
-	def check_crm_links(self):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		access_token: DF.Password
+		business: DF.Data | None
+		enabled: DF.Check
+		facebook_page: DF.Link | None
+		lead_owner: DF.Link | None
+		lead_type: DF.Data | None
+		page_id: DF.Data
+		page_name: DF.Data | None
+		platform: DF.Literal["Messenger"]
+		title: DF.Data | None
+	# end: auto-generated types
+
+	def check_crm_links(self) -> None:
 		for field, doctype in CRM_LINKS.items():
 			value = self.get(field)
 			if not value:
@@ -20,7 +40,7 @@ class MetaChannel(Document):
 			if not frappe.db.exists(doctype, value):
 				frappe.throw(_("{0} {1} not found").format(_(doctype), value))
 
-	def validate(self):
+	def validate(self) -> None:
 		# CRM's Facebook Page is named by its Page ID.
 		if self.facebook_page:
 			if not self.page_id:

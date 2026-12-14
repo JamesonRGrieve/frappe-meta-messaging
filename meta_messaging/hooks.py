@@ -13,6 +13,9 @@ app_version = _version
 
 required_apps = ["frappe", "crm"]
 
+# Saving a doctype in developer mode rewrites its controller's typed field block.
+export_python_type_annotations = True
+
 # Communication's Messenger fields, the lead source, the notification type and the CRM form scripts.
 after_install = "meta_messaging.install.after_install"
 after_migrate = ["meta_messaging.install.after_migrate"]
