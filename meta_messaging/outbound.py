@@ -13,7 +13,6 @@ from typing import Any
 import frappe
 from frappe import _
 from frappe.utils import get_fullname, now_datetime
-
 from meta_messaging import render
 from meta_messaging.common import (
 	CHAT_MEDIUM,

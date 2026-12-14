@@ -6,7 +6,6 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
-
 from meta_messaging.common import CHANNEL
 from meta_messaging.events import summary
 from meta_messaging.inbound import retry_failed

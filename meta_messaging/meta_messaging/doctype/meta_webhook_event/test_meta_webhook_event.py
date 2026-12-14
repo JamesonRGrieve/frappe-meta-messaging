@@ -9,7 +9,6 @@ from datetime import datetime
 
 import frappe
 from frappe.tests import IntegrationTestCase
-
 from meta_messaging import common, install
 from meta_messaging.meta_messaging.doctype.meta_conversation import test_meta_conversation as base
 from meta_messaging.meta_messaging.doctype.meta_webhook_event.meta_webhook_event import TITLE_CHARS, event_title

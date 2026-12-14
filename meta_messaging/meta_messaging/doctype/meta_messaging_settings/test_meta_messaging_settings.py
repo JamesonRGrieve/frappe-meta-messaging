@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import frappe
 from frappe.tests import IntegrationTestCase
-
 from meta_messaging import common, install
 from meta_messaging.tests import schema
 

@@ -2,7 +2,6 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-
 from meta_messaging.common import COMMUNICATION, unknown_name
 
 

@@ -2,7 +2,6 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-
 from meta_messaging.common import ID_TAIL_CHARS, UNNAMED_PAGE
 
 # Data, not Link: these doctypes are crm_multi_company's, and a site without it must still install this app.

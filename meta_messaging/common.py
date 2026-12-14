@@ -6,7 +6,6 @@ from __future__ import annotations
 from typing import Any
 
 import frappe
-
 from meta_messaging.graph import GraphClient
 
 SETTINGS = "Meta Messaging Settings"

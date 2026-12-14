@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-
 from meta_messaging import common, install
 from meta_messaging.meta_messaging.doctype.meta_channel.meta_channel import MetaChannel
 from meta_messaging.meta_messaging.doctype.meta_conversation import test_meta_conversation as base

@@ -11,7 +11,6 @@ from pathlib import Path
 
 import frappe
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
-
 from meta_messaging.common import DEAL, LEAD, LEAD_SOURCE, NOTIFICATION_TYPE, SETTINGS
 
 FORM_SCRIPT = "CRM Form Script"

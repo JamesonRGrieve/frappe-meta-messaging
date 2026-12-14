@@ -31,7 +31,6 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe import _
 from frappe.utils import add_days, add_to_date, escape_html, get_system_timezone, now_datetime
-
 from meta_messaging import render
 from meta_messaging.common import (
 	BYTES_PER_MB,

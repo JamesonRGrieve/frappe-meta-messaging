@@ -8,9 +8,9 @@ by message id, so Meta's retries and the scheduler's re-runs never duplicate a m
 
 from __future__ import annotations
 
-import frappe
 from werkzeug.wrappers import Response
 
+import frappe
 from meta_messaging.common import WEBHOOK_EVENT, settings
 from meta_messaging.signature import is_valid_signature, subscription_challenge
 
