@@ -11,7 +11,8 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 
 - **Meta Messaging Settings** (single): App Secret and Verify Token (Password fields, filled by the pipeline from
   OpenBao), Graph API version (`graph.DEFAULT_API_VERSION`, the version Meta's Send Messages guide uses), lead
-  creation, profile lookups, attachment copying, event retention.
+  creation, profile lookups, attachment copying, event retention. The Callback URL is a virtual field: the site's
+  own `get_url()` webhook path, never stored (FDM's screen audit, 2026-12-14).
 - **Meta Channel**: one per Page: Page ID (unique), Page access token (Password), lead owner, optional link to CRM's
   `Facebook Page` (named by Page ID, so the two must match). Optional `business` and `lead_type`: Data fields (not
   Links, so a site without crm_multi_company still installs), checked against CRM Business / CRM Lead Type when

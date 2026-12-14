@@ -795,6 +795,20 @@ class TestMetaMessaging(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "looks like v27.0"):
 			settings.save(ignore_permissions=True)
 
+	def test_settings_show_this_sites_callback_url_without_storing_it(self):
+		expected = frappe.utils.get_url("/api/method/meta_messaging.webhook.receive")
+		self.assertTrue(expected.startswith(("http://", "https://")))
+		self.assertNotIn("<", expected)
+		form = frappe.get_single(common.SETTINGS).as_dict()
+		self.assertEqual(form["webhook_url"], expected)
+		# The desk posts the whole form back, the virtual field included: the save keeps nothing of it.
+		form["webhook_url"] = "https://stale.example.com/x"
+		frappe.get_doc(form).save(ignore_permissions=True)
+		self.assertFalse(frappe.db.exists("Singles", {"doctype": common.SETTINGS, "field": "webhook_url"}))
+		settings = frappe.get_single(common.SETTINGS)
+		settings.webhook_url = "https://stale.example.com/y"
+		self.assertEqual(settings.webhook_url, expected)
+
 	def test_install_refills_what_was_removed(self):
 		frappe.db.set_single_value(common.SETTINGS, "lead_source", None)
 		frappe.db.delete("Singles", {"doctype": common.SETTINGS, "field": "max_attachment_mb"})

@@ -29,10 +29,12 @@
    "label": "Enabled"
   },
   {
+   "description": "Paste this into the Meta app's Messenger webhook as the Callback URL, and subscribe the Page to messages, message_echoes, message_deliveries and message_reads.",
    "fieldname": "webhook_url",
-   "fieldtype": "HTML",
-   "label": "Webhook URL",
-   "options": "<p>Callback URL for the Meta app's Messenger webhook: <code>https://&lt;this site&gt;/api/method/meta_messaging.webhook.receive</code>. Subscribe the Page to <code>messages</code>, <code>message_echoes</code>, <code>message_deliveries</code> and <code>message_reads</code>.</p>"
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Callback URL",
+   "read_only": 1
   },
   {
    "fieldname": "app_section",
@@ -115,7 +117,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-23 12:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Messaging Settings",
