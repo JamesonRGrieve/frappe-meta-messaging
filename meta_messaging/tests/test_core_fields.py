@@ -6,6 +6,7 @@ doctype is declared. Pure: it parses the module and reads the JSON, so it needs 
 from __future__ import annotations
 
 import ast
+import importlib
 import json
 import re
 import unittest
@@ -72,6 +73,10 @@ def fixtures() -> Declared:
 class TestCoreFields(unittest.TestCase):
 	def test_declared_fields_match_the_fixtures(self) -> None:
 		self.assertEqual(declared(), fixtures())
+
+	def test_the_module_imports(self) -> None:
+		"""core_fields.py has no run-time body; importing it runs its one statement for the 100% coverage floor."""
+		importlib.import_module(f"{APP.name}.core_fields")
 
 	def test_annotation_forms(self) -> None:
 		self.assertEqual(words("PurchaseInvoiceItem"), "Purchase Invoice Item")
