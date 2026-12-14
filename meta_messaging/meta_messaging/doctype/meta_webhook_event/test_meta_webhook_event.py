@@ -13,6 +13,7 @@ from frappe.tests import IntegrationTestCase
 from meta_messaging import common, install
 from meta_messaging.meta_messaging.doctype.meta_conversation import test_meta_conversation as base
 from meta_messaging.meta_messaging.doctype.meta_webhook_event.meta_webhook_event import TITLE_CHARS, event_title
+from meta_messaging.tests import schema
 
 RECEIVED = datetime(2026, 12, 14, 9, 30, 5)
 
@@ -47,3 +48,7 @@ class TestMetaWebhookEvent(IntegrationTestCase):
 	def test_title_is_set_on_insert(self) -> None:
 		event = frappe.get_doc({"doctype": common.WEBHOOK_EVENT, "payload": "42"}).insert(ignore_permissions=True)
 		self.assertTrue(event.title.startswith("unreadable · no Page · "))
+
+
+class TestMetaWebhookEventSchema(schema.SchemaCase):
+	DOCTYPE = "Meta Webhook Event"

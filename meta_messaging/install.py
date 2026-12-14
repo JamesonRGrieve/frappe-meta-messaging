@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Install and migrate (idempotent): Communication's Messenger fields, the Facebook Messenger lead
-source, the Messenger CRM notification type, settings defaults, and the CRM form scripts that add the
-Messenger button to leads and deals.
+"""Install and migrate (idempotent): the Facebook Messenger lead source, the Messenger CRM notification type,
+settings defaults, and the CRM form scripts that add the Messenger button to leads and deals. Communication's
+Messenger fields are fixtures (fixtures/custom_field.json, App Map rule 6).
 
 The form scripts are owned by this app: each migrate rewrites them from ``crm_form_script.js``."""
 
@@ -10,42 +10,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import frappe
-from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
-from meta_messaging.common import COMMUNICATION, CONVERSATION, DEAL, LEAD, LEAD_SOURCE, NOTIFICATION_TYPE, SETTINGS
+from meta_messaging.common import DEAL, LEAD, LEAD_SOURCE, NOTIFICATION_TYPE, SETTINGS
 
 FORM_SCRIPT = "CRM Form Script"
 FORM_SCRIPT_SOURCE = Path(__file__).with_name("crm_form_script.js")
 FORM_SCRIPTS = {LEAD: "Meta Messaging: Lead", DEAL: "Meta Messaging: Deal"}
 # Uninstall removes only the Custom Fields and Property Setters tagged with the app's module.
 MODULE = "Meta Messaging"
-
-CUSTOM_FIELDS = {
-	COMMUNICATION: [
-		{
-			"fieldname": "meta_message_id",
-			"fieldtype": "Data",
-			"label": "Meta Message ID",
-			"insert_after": "message_id",
-			"module": MODULE,
-			"read_only": 1,
-			"unique": 1,
-			"no_copy": 1,
-		},
-		{
-			"fieldname": "meta_conversation",
-			"fieldtype": "Link",
-			"label": "Meta Conversation",
-			"options": CONVERSATION,
-			"insert_after": "meta_message_id",
-			"module": MODULE,
-			"read_only": 1,
-			"search_index": 1,
-			"no_copy": 1,
-		},
-	]
-}
 
 
 def after_install() -> None:
@@ -63,7 +36,6 @@ def before_uninstall() -> None:
 
 
 def ensure() -> None:
-	create_custom_fields(CUSTOM_FIELDS, update=True)
 	ensure_lead_source()
 	ensure_notification_type()
 	ensure_settings()

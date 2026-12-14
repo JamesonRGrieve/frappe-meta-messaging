@@ -3,6 +3,10 @@
 // on records that have a conversation, opening its thread with a reply box. Edits made in the ERP are
 // replaced on the next migrate; change this file instead. __CLASS__ and __DOCTYPE__ are filled in on install.
 class __CLASS__ {
+  /**
+   * Offer the Messenger button only on a saved record with at least one conversation.
+   * @returns {Promise<void>}
+   */
   async onRender() {
     const reference = { reference_doctype: '__DOCTYPE__', reference_name: this.doc.name }
     if (!this.doc.name || !(await call('meta_messaging.outbound.has_conversations', reference))) {

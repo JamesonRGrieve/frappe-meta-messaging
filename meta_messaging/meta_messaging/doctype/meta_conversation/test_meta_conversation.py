@@ -29,6 +29,7 @@ from meta_messaging.graph import Download, GraphClient, Response
 from meta_messaging.meta_messaging.doctype.meta_conversation import meta_conversation
 from meta_messaging.meta_messaging.doctype.meta_conversation.meta_conversation import MetaConversation
 from meta_messaging.signature import expected_signature
+from meta_messaging.tests import schema
 
 APP_SECRET = "test-app-secret"
 VERIFY_TOKEN = "test-verify-token"
@@ -963,3 +964,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		conversation.reference_name = None
 		with self.assertRaisesRegex(frappe.ValidationError, "Choose both"):
 			conversation.save()
+
+
+class TestMetaConversationSchema(schema.SchemaCase):
+	DOCTYPE = "Meta Conversation"

@@ -16,7 +16,11 @@ required_apps = ["frappe", "crm"]
 # Saving a doctype in developer mode rewrites its controller's typed field block.
 export_python_type_annotations = True
 
-# Communication's Messenger fields, the lead source, the notification type and the CRM form scripts.
+# Communication's Messenger fields ship as fixtures in the app's module (App Map rule 6), so migrate converges them
+# and uninstall removes them.
+fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "Meta Messaging"]]}]
+
+# The lead source, the notification type and the CRM form scripts.
 after_install = "meta_messaging.install.after_install"
 after_migrate = ["meta_messaging.install.after_migrate"]
 before_uninstall = "meta_messaging.install.before_uninstall"

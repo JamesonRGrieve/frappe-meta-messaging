@@ -7,6 +7,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from meta_messaging import common, install
+from meta_messaging.tests import schema
 
 
 class TestMetaMessagingSettings(IntegrationTestCase):
@@ -34,3 +35,7 @@ class TestMetaMessagingSettings(IntegrationTestCase):
 		settings = frappe.get_single(common.SETTINGS)
 		settings.webhook_url = "https://stale.example.com/y"
 		self.assertEqual(settings.webhook_url, expected)
+
+
+class TestMetaMessagingSettingsSchema(schema.SchemaCase):
+	DOCTYPE = "Meta Messaging Settings"

@@ -12,6 +12,7 @@ from frappe.tests import IntegrationTestCase
 from meta_messaging import common, install
 from meta_messaging.meta_messaging.doctype.meta_channel.meta_channel import MetaChannel
 from meta_messaging.meta_messaging.doctype.meta_conversation import test_meta_conversation as base
+from meta_messaging.tests import schema
 
 
 class TestMetaChannel(IntegrationTestCase):
@@ -73,3 +74,7 @@ class TestMetaChannel(IntegrationTestCase):
 				channel.check_crm_links()
 			installed["CRM Lead Type"] = True
 			channel.check_crm_links()
+
+
+class TestMetaChannelSchema(schema.SchemaCase):
+	DOCTYPE = "Meta Channel"

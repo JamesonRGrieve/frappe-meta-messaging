@@ -51,7 +51,9 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 - `outbound.py`: whitelisted `has_conversations`, `get_threads`, `send_message` for sales roles with access to the
   lead or deal. A send and its echo can race; whichever insert comes second finds the first.
 - `crm_form_script.js` → two `CRM Form Script` records (Lead, Deal) written by `install.py` on every migrate.
-- `install.py` (after_install + after_migrate, idempotent).
+- `install.py` (after_install + after_migrate, idempotent): lead source, notification type, settings defaults, form
+  scripts. Communication's `meta_message_id` and `meta_conversation` are fixtures (`fixtures/custom_field.json`,
+  App Map rule 6), declared for the type checker in `core_fields.py` (`MetaCommunication`).
 
 ## Not built yet
 
@@ -63,7 +65,9 @@ stored.
 ## Testing
 
 The gate is `tools/ci.sh`, the *Frappe App Testing Standard*'s reference script (from frappe-new-home-warranty
-78d61fc, the r3 reference: prod-parity image by ID, PINS check; change only its knob block, propose anything else to Frappe Development Manager). It lints, builds a
+1ef449b, with its ratchet step: strict basedpyright, type completeness, vulture, tsc/type-coverage/Biome on the desk
+.js against tools/types/frappe.d.ts, and the scans, judged against `.ratchet-baseline.json`; change only its knob
+block, propose anything else to Frappe Development Manager). CI runs on Forgejo runners on a `gate/<sha>` push. It lints, builds a
 throwaway bench at prod's frappe/erpnext/payments pins plus Frappe CRM (the Zephyrex fork, `DEPS`), installs,
 migrates twice, runs the site tests (`meta_messaging/**/test_*.py`) and the pure suite (`tests/`) with 100% line and
 branch coverage, then uninstalls. Forgejo runs it from `.forgejo/workflows/ci.yml`; on a build runner,
