@@ -54,7 +54,7 @@ def reply_window(conversation: Conversation) -> Window:
 	return Window(open=open_now, closes_at=window_closes_at(last, human_agent), closed_note=note)
 
 
-def composer(conversation: Conversation, window: Window) -> list[Extra]:
+def composer(conversation: Conversation, _window: Window) -> list[Extra]:
 	"""On WhatsApp, the channel's approved templates, sendable at any time."""
 	if conversation.platform != WHATSAPP:
 		return []

@@ -315,7 +315,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((conversation.platform, conversation.participant_name), ("Messenger", "Ada Lovelace"))
 		self.assertEqual(conversation.reference_doctype, common.LEAD)
 		self.assertTrue(conversation.unread)
-		lead = frappe.get_doc(common.LEAD, conversation.reference_name)
+		lead = frappe.get_doc(common.LEAD, str(conversation.reference_name))
 		self.assertEqual(
 			(lead.get("first_name"), lead.get("last_name"), lead.get("source"), lead.get("lead_owner")),
 			("Ada", "Lovelace", common.LEAD_SOURCE, SALES_USER),
@@ -336,7 +336,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 		self.profile()
 		self.processed(self.payload(self.text_event("timeline check")))
-		activities = get_activities(self.require().reference_name)[0]
+		activities = get_activities(str(self.require().reference_name))[0]
 		self.assertTrue(
 			any(
 				a.get("activity_type") == "communication" and "timeline check" in (a["data"]["content"] or "")
@@ -351,7 +351,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.processed(self.payload(self.text_event("hi")))
 		conversation = self.require()
 		self.assertEqual(conversation.participant_name, f"Messenger contact {self.psid[-4:]}")
-		lead = frappe.get_doc(common.LEAD, conversation.reference_name)
+		lead = frappe.get_doc(common.LEAD, str(conversation.reference_name))
 		self.assertEqual((lead.get("first_name"), lead.get("last_name")), ("Messenger", f"contact {self.psid[-4:]}"))
 
 	def test_profile_not_asked_for_when_lookups_are_off(self) -> None:

@@ -267,7 +267,7 @@ def test_events_sorted_oldest_first_across_entries() -> None:
 @pytest.mark.parametrize(
 	("payload", "message"),
 	[
-		({"object": "whatsapp_business_account", "entry": []}, "payload.object"),
+		({"object": "user", "entry": []}, "payload.object"),
 		({"entry": []}, "missing 'object'"),
 		({"object": "page"}, "missing 'entry'"),
 		({"object": "page", "entry": [{"messaging": []}]}, "entry[0]: missing 'id'"),

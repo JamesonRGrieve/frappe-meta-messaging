@@ -296,7 +296,7 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertEqual(self.graph.download_headers, [{"Authorization": f"Bearer {test_messenger.PAGE_TOKEN}"}])
 		communication = self.communication("wamid.img", "name", "content")
 		self.assertIn("this part", communication.content)
-		attached = {"attached_to_doctype": common.COMMUNICATION, "attached_to_name": communication.name}
+		attached = {"attached_to_doctype": inbox.COMMUNICATION, "attached_to_name": communication.name}
 		self.assertTrue(frappe.db.exists("File", attached))
 
 	def test_statuses_mark_read_and_failed_and_ignore_the_rest(self) -> None:
