@@ -59,8 +59,10 @@ class TestMetaChannel(IntegrationTestCase):
 		channel.insert(ignore_permissions=True)
 		self.assertEqual((channel.page_id, channel.page_name), (page_id, "CRM's Page"))
 		named = self.new_channel(facebook_page=page_id, page_id=page_id, page_name="Ours")
+		# Validated before insert, so its platform is still None: the title takes Messenger, the default.
+		self.assertIsNone(named.platform)
 		named.validate()
-		self.assertEqual(named.page_name, "Ours")
+		self.assertEqual((named.page_name, named.title), ("Ours", "Ours (Messenger)"))
 		mismatched = self.new_channel(facebook_page=page_id, page_id=base.new_id())
 		with self.assertRaisesRegex(frappe.ValidationError, "doesn't match the CRM Facebook Page"):
 			mismatched.validate()

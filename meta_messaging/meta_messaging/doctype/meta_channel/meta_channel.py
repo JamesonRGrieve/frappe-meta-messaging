@@ -3,7 +3,16 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from meta_messaging import whatsapp
-from meta_messaging.common import DEAL, ID_TAIL_CHARS, INSTAGRAM, LEAD, UNNAMED_NUMBER, UNNAMED_PAGE, WHATSAPP
+from meta_messaging.common import (
+	DEAL,
+	ID_TAIL_CHARS,
+	INSTAGRAM,
+	LEAD,
+	MESSENGER,
+	UNNAMED_NUMBER,
+	UNNAMED_PAGE,
+	WHATSAPP,
+)
 
 # Data, not Link: these doctypes are crm_multi_company's, and a site without it must still install this app.
 CRM_LINKS = {"business": "CRM Business", "lead_type": "CRM Lead Type"}
@@ -93,9 +102,11 @@ class MetaChannel(Document):
 			frappe.throw(_("Instagram Account ID must be the account's numeric ID"))
 		# The list, the form and every link show this as the title, e.g. "Northwind Outdoor (Messenger)", or
 		# "Northwind Outdoor (Messenger, Instagram)" with an Instagram account linked.
-		unnamed = UNNAMED_NUMBER if self.platform == WHATSAPP else UNNAMED_PAGE
+		# A document validated before insert has no platform yet: Messenger is the field's default.
+		platform = self.platform or MESSENGER
+		unnamed = UNNAMED_NUMBER if platform == WHATSAPP else UNNAMED_PAGE
 		page = self.page_name or unnamed.format(self.page_id[-ID_TAIL_CHARS:])
-		platforms = [_(self.platform)] + ([_(INSTAGRAM)] if self.instagram_account_id else [])
+		platforms = [_(platform)] + ([_(INSTAGRAM)] if self.instagram_account_id else [])
 		self.title = f"{page} ({', '.join(platforms)})"
 		self.check_whatsapp()
 		self.check_crm_links()
