@@ -328,6 +328,7 @@ declare const frappe: {
 		system_datetime(as_obj?: false): string;
 		system_datetime(as_obj: true): Moment;
 		comment_when(datetime: string, mini?: boolean): string;
+		prettyDate(datetime: string): string;
 		get_user_time_fmt(): string;
 		get_user_date_fmt(): string;
 		add_months(date: string, months: number): string;
