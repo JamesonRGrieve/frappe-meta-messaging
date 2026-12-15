@@ -16,8 +16,13 @@ unique), so a retry, Meta's redelivery or the echo of our own send never adds it
   names, as conversations with platform Instagram: their leads' source is "Instagram", their form
   "Instagram: <Page name>", their campaign source and medium "instagram", and the person's name comes
   from Instagram's ``name`` (else ``@username``).
-- A referral (an m.me link, a Click-to-Messenger ad, a Get Started tap from one, or a message from an
-  ad): kept on the conversation until its lead is made, then never changed.
+- WhatsApp (``"object": "whatsapp_business_account"``) reaches the WhatsApp Meta Channel whose Phone Number ID
+  (its ``page_id``) the change names. The person's name is the one the payload gives (no profile lookup); a new
+  lead gets their number as its mobile number and "WhatsApp" as its source; media is fetched by its id. A status
+  update names a message the channel sent: "read" marks it read, "failed" marks it Error and logs Meta's reason,
+  "sent" and "delivered" change nothing (Communication has no delivered state).
+- A referral (an m.me link, a Click-to-Messenger or Click-to-WhatsApp ad, a Get Started tap from one, or a
+  message from an ad): kept on the conversation until its lead is made, then never changed.
 - A new lead's source is Settings → Lead Source ("Facebook Messenger" by default, made if missing),
   written only over an empty or generic stamp ("Web Form", "Website"), never over a specific one.
 - A new lead carries crm_multi_company's origin fields when that app is installed (checked by field,
@@ -53,6 +58,8 @@ from meta_messaging.common import (
 	PREVIEW_CHARS,
 	REALTIME_EVENT,
 	WEBHOOK_EVENT,
+	WHATSAPP,
+	WHATSAPP_LEAD_SOURCE,
 	channel_token,
 	graph,
 	settings,
@@ -66,6 +73,7 @@ from meta_messaging.events import (
 	ReadEvent,
 	Referral,
 	ReferralEvent,
+	StatusEvent,
 	parse_payload,
 )
 from meta_messaging.graph import INSTAGRAM_PROFILE_FIELDS, PROFILE_FIELDS, GraphError
@@ -78,7 +86,11 @@ DOWNLOADABLE = frozenset({"image", "audio", "video", "file"})
 ERROR_CHARS = 1000
 # crm_multi_company's lead origin (its lead filter bar reads these); set only where CRM Lead has the field.
 FORM_LABEL = "{0}: {1}"
-CAMPAIGN_SOURCES = {MESSENGER: "facebook", INSTAGRAM: "instagram"}
+# A Click-to-WhatsApp ad runs on Facebook (or Instagram): its source is "facebook", its medium "whatsapp".
+CAMPAIGN_SOURCES = {MESSENGER: "facebook", INSTAGRAM: "instagram", WHATSAPP: "facebook"}
+PLATFORM_LEAD_SOURCES = {INSTAGRAM: INSTAGRAM_LEAD_SOURCE, WHATSAPP: WHATSAPP_LEAD_SOURCE}
+WHATSAPP_READ = "read"
+WHATSAPP_FAILED = "failed"
 AD_CAMPAIGN = "ad {0}"
 # Stamps a capturer may write over; any other source was chosen on purpose and stays.
 GENERIC_SOURCES = frozenset({"Web Form", "Website"})
@@ -180,25 +192,31 @@ def handle(event: Event) -> None:
 	elif isinstance(event, ReferralEvent):
 		channel, platform = channel_for(event.page_id)
 		remember_referral(conversation_for(channel, event.psid, platform), event.referral)
+	elif isinstance(event, StatusEvent):
+		record_status(channel_for(event.page_id)[0], event)
 	elif isinstance(event, DeliveryEvent):
 		return
 	# UnhandledEvent: acknowledged, nothing to store.
 
 
 def channel_for(account_id: str) -> tuple[str, str]:
-	"""The enabled channel an event's ``entry.id`` names, and the platform: its Page ID is Messenger's, its
-	Instagram Account ID Instagram's."""
-	for field, platform in (("page_id", MESSENGER), ("instagram_account_id", INSTAGRAM)):
-		channel = frappe.db.get_value(CHANNEL, {field: account_id, "enabled": 1}, "name")
-		if channel:
-			return str(channel), platform
-	raise UnknownPage(f"No enabled Meta Channel for Page or Instagram account {account_id}")
+	"""The enabled channel an event names, and the platform: a Messenger channel's Page ID is Messenger's, its
+	Instagram Account ID Instagram's; a WhatsApp channel's Phone Number ID (its ``page_id``) WhatsApp's."""
+	found = frappe.db.get_value(CHANNEL, {"page_id": account_id, "enabled": 1}, ["name", "platform"], as_dict=True)
+	if found:
+		return str(found.name), WHATSAPP if found.platform == WHATSAPP else MESSENGER
+	channel = frappe.db.get_value(CHANNEL, {"instagram_account_id": account_id, "enabled": 1}, "name")
+	if channel:
+		return str(channel), INSTAGRAM
+	raise UnknownPage(f"No enabled Meta Channel for Page, Instagram account or WhatsApp number {account_id}")
 
 
 # ---------------------------------------------------------------- conversations and leads
 
 
-def conversation_for(channel: str, psid: str, platform: str = MESSENGER) -> Any:
+def conversation_for(channel: str, psid: str, platform: str = MESSENGER, sender_name: str | None = None) -> Any:
+	"""The person's conversation on the channel, made on first contact. WhatsApp names the person in the payload
+	(``sender_name``); Messenger and Instagram names come from a profile lookup."""
 	name = frappe.db.get_value(CONVERSATION, {"channel": channel, "participant_id": psid}, "name")
 	if name:
 		return frappe.get_doc(CONVERSATION, name)
@@ -208,7 +226,7 @@ def conversation_for(channel: str, psid: str, platform: str = MESSENGER) -> Any:
 			"channel": channel,
 			"platform": platform,
 			"participant_id": psid,
-			"participant_name": participant_name(channel, psid, platform),
+			"participant_name": sender_name or participant_name(channel, psid, platform),
 		}
 	)
 	conversation.flags.ignore_permissions = True
@@ -217,6 +235,9 @@ def conversation_for(channel: str, psid: str, platform: str = MESSENGER) -> Any:
 
 
 def participant_name(channel: str, psid: str, platform: str = MESSENGER) -> str:
+	if platform == WHATSAPP:
+		# WhatsApp has no profile lookup: a person the payload didn't name stays unnamed.
+		return unknown_name(psid, platform)
 	if platform == INSTAGRAM:
 		profile = profile_for(channel, psid, INSTAGRAM_PROFILE_FIELDS)
 		username = profile.get("username")
@@ -250,6 +271,8 @@ def ensure_lead(conversation: Any) -> None:
 			"doctype": LEAD,
 			"first_name": first,
 			"last_name": last or None,
+			# A WhatsApp ID is the person's number in international form, digits only.
+			"mobile_no": f"+{conversation.participant_id}" if platform == WHATSAPP else None,
 			"lead_owner": frappe.db.get_value(CHANNEL, conversation.channel, "lead_owner") or None,
 			# Read-only and set once in crm_multi_company, so they go on before insert.
 			**lead_origin(conversation),
@@ -265,15 +288,12 @@ def ensure_lead(conversation: Any) -> None:
 
 def lead_source(current: str | None, platform: str = MESSENGER) -> str:
 	"""A Messenger lead's source: Settings → Lead Source (else "Facebook Messenger"); an Instagram lead's
-	"Instagram". Made if missing. It goes only over an empty or generic stamp; a specific source already there
-	(say "Referral") stays. That is the precedence every lead capturer follows (Frappe Development Manager,
-	2026-12-10)."""
+	"Instagram", a WhatsApp lead's "WhatsApp". Made if missing. It goes only over an empty or generic stamp; a
+	specific source already there (say "Referral") stays. That is the precedence every lead capturer follows (Frappe
+	Development Manager, 2026-12-10)."""
 	if current and current not in GENERIC_SOURCES:
 		return current
-	if platform == INSTAGRAM:
-		source = INSTAGRAM_LEAD_SOURCE
-	else:
-		source = settings().lead_source or LEAD_SOURCE
+	source = PLATFORM_LEAD_SOURCES.get(platform) or settings().lead_source or LEAD_SOURCE
 	ensure_lead_source(source)
 	return source
 
@@ -321,7 +341,7 @@ def message_exists(mid: str) -> bool:
 def record_message(channel: str, platform: str, event: MessageEvent) -> None:
 	if message_exists(event.mid):
 		return
-	conversation = conversation_for(channel, event.psid, platform)
+	conversation = conversation_for(channel, event.psid, platform, event.sender_name)
 	received = not event.is_echo
 	if received:
 		remember_referral(conversation, event.referral)
@@ -346,7 +366,7 @@ def record_message(channel: str, platform: str, event: MessageEvent) -> None:
 	)
 	communication.insert(ignore_permissions=True)
 	if event.attachments:
-		urls = store_attachments(communication, event.attachments)
+		urls = store_attachments(communication, event.attachments, channel)
 		communication.db_set("content", render.message_html(event.text, event.attachments, urls), update_modified=False)
 
 	values: dict[str, Any] = {
@@ -361,21 +381,26 @@ def record_message(channel: str, platform: str, event: MessageEvent) -> None:
 	publish(conversation)
 
 
-def store_attachments(communication: Any, attachments: tuple[Attachment, ...]) -> tuple[str, ...]:
-	"""Copy each downloadable attachment into a private File on the Communication (Meta's URLs expire).
-	A failed copy leaves that attachment as a label and is logged; it never loses the message."""
+def store_attachments(communication: Any, attachments: tuple[Attachment, ...], channel: str) -> tuple[str, ...]:
+	"""Copy each downloadable attachment into a private File on the Communication (Meta's URLs expire; WhatsApp
+	media is fetched by its id with the channel's token). A failed copy leaves that attachment as a label and is
+	logged; it never loses the message."""
 	config = settings()
 	limit = (config.max_attachment_mb or 0) * BYTES_PER_MB
 	urls: list[str] = []
 	for index, attachment in enumerate(attachments):
 		url = ""
-		if config.download_attachments and attachment.url and attachment.type in DOWNLOADABLE and limit:
+		source = attachment.url or attachment.media_id
+		if config.download_attachments and source and attachment.type in DOWNLOADABLE and limit:
 			try:
-				download = graph().download(attachment.url, limit)
+				if attachment.media_id:
+					download = graph().download_media(attachment.media_id, channel_token(channel), limit)
+				else:
+					download = graph().download(source, limit)
 				file = frappe.get_doc(
 					{
 						"doctype": "File",
-						"file_name": f"messenger-{communication.name}-{index + 1}{extension(download.content_type)}",
+						"file_name": f"meta-{communication.name}-{index + 1}{extension(download.content_type)}",
 						"attached_to_doctype": COMMUNICATION,
 						"attached_to_name": communication.name,
 						"is_private": 1,
@@ -427,6 +452,32 @@ def record_read(channel: str, event: ReadEvent) -> None:
 	)
 
 
+def record_status(channel: str, event: StatusEvent) -> None:
+	"""A WhatsApp status for a message the channel sent. A message sent from elsewhere (WhatsApp Manager, another
+	app on the number) isn't on the timeline and is ignored."""
+	sent = frappe.db.get_value(
+		COMMUNICATION,
+		{"meta_message_id": event.mid, "sent_or_received": "Sent"},
+		["name", "meta_conversation"],
+		as_dict=True,
+	)
+	if not sent or frappe.db.get_value(CONVERSATION, sent.meta_conversation, "channel") != channel:
+		return
+	at = system_time(event.timestamp_ms)
+	if event.status == WHATSAPP_READ:
+		values = {"read_by_recipient": 1, "read_by_recipient_on": at, "delivery_status": "Read"}
+		frappe.db.set_value(COMMUNICATION, str(sent.name), values, update_modified=False)
+	elif event.status == WHATSAPP_FAILED:
+		frappe.db.set_value(COMMUNICATION, str(sent.name), "delivery_status", "Error", update_modified=False)
+		frappe.log_error(
+			title="Meta Messaging: WhatsApp message not delivered",
+			message=event.error or "",
+			reference_doctype=COMMUNICATION,
+			reference_name=str(sent.name),
+		)
+	# "sent" and "delivered": nothing to change.
+
+
 # ---------------------------------------------------------------- notifications
 
 
@@ -461,6 +512,8 @@ def notify(conversation: Any, text: str) -> None:
 	)
 	if conversation.platform == INSTAGRAM:
 		said = _("sent an Instagram message on {0}").format(kind)
+	elif conversation.platform == WHATSAPP:
+		said = _("sent a WhatsApp message on {0}").format(kind)
 	else:
 		said = _("sent a Messenger message on {0}").format(kind)
 	notification_text = (

@@ -19,10 +19,13 @@ CHAT_MEDIUM = "Chat"
 NOTIFICATION_TYPE = "Messenger"
 LEAD_SOURCE = "Facebook Messenger"
 INSTAGRAM_LEAD_SOURCE = "Instagram"
-# Where a conversation happens (Meta Conversation.platform). One Meta Channel (a Page) carries both: Messenger
-# through its Page ID, Instagram through its linked Instagram account ID.
+WHATSAPP_LEAD_SOURCE = "WhatsApp"
+WHATSAPP_TEMPLATE = "Meta WhatsApp Template"
+# Where a conversation happens (Meta Conversation.platform). A Messenger channel (a Page) carries Messenger through
+# its Page ID and Instagram through its linked Instagram account ID; a WhatsApp channel is one business phone number.
 MESSENGER = "Messenger"
 INSTAGRAM = "Instagram"
+WHATSAPP = "WhatsApp"
 SALES_ROLES = ("System Manager", "Sales Manager", "Sales User")
 REALTIME_EVENT = "meta_messaging_message"
 PREVIEW_CHARS = 140
@@ -30,6 +33,7 @@ BYTES_PER_MB = 1024 * 1024
 # A person whose name Meta withholds, and a Page with no name entered, are shown by the end of their ID.
 UNKNOWN_NAME = "{0} contact {1}"
 UNNAMED_PAGE = "Page {0}"
+UNNAMED_NUMBER = "Number {0}"
 ID_TAIL_CHARS = 4
 
 
@@ -60,5 +64,5 @@ def set_graph_client(client: GraphClient | None) -> None:
 def channel_token(channel: str) -> str:
 	token = frappe.get_doc(CHANNEL, channel).get_password("access_token", raise_exception=False)
 	if not token:
-		frappe.throw(frappe._("Meta Channel {0} has no Page access token").format(channel))
+		frappe.throw(frappe._("Meta Channel {0} has no access token").format(channel))
 	return token

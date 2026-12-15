@@ -1,9 +1,9 @@
 # frappe-meta-messaging — Agent Operating Guide
 
 AGPL-3.0-or-later Frappe v16 app (Python 3.14) on top of Frappe CRM (`crm`): Facebook Messenger conversations on
-CRM leads and deals, and Instagram DMs to the Instagram account linked to a Page. No fork of Frappe or CRM: a
-webhook endpoint, document events from CRM's own hooks, two CRM Form Scripts and a scheduler job. WhatsApp is
-planned as a further channel (`Meta Channel.platform`).
+CRM leads and deals, Instagram DMs to the Instagram account linked to a Page, and WhatsApp Cloud API chats with a
+business number. No fork of Frappe or CRM: a webhook endpoint, document events from CRM's own hooks, two CRM Form
+Scripts and scheduler jobs.
 
 **Nothing has run against a live Meta app yet.** Never claim a live test. Say so in any doc or report until a
 test Page round trip (message in, lead created, reply out, echo, read receipt) has passed.
@@ -32,6 +32,17 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   (`common.INSTAGRAM_LEAD_SOURCE`, made on first use); form "Instagram: <Page>", campaign source and medium
   "instagram"; read receipts name a `mid` (`ReadEvent.mid`) instead of a watermark. Sends go through the Page
   (`POST /<PAGE_ID>/messages`, recipient the IGSID) with the same windows.
+- **WhatsApp** (FDM GO 2026-12-15, templates ruling the same day): a Meta Channel with `platform` WhatsApp is one
+  business number: `page_id` holds its Phone Number ID, `whatsapp_business_account_id` its WABA, and the child
+  table `whatsapp_templates` (Meta WhatsApp Template: name, language, category, parameter count, body, Parameter
+  Fields) the approved templates `templates.sendable` accepts (body-only numbered parameters), synced daily and by
+  the channel's Sync Templates button (`whatsapp.sync_templates`, which keeps a row's Parameter Fields while its
+  parameter count holds). Inbound `"object": "whatsapp_business_account"` changes parse to MessageEvent (name from
+  `contacts[].profile.name`, media by `media_id`, fetched with the token as a Bearer header) and StatusEvent:
+  "read" marks the sent Communication Read, "failed" marks it Error and logs Meta's reason, "sent"/"delivered"
+  change nothing. Leads get `mobile_no` "+<wa_id>" and source "WhatsApp". Outbound: free text inside 24 hours
+  only; a template at any time, its parameters read from the lead or deal fields its row names, never typed text
+  (`whatsapp.parameters`). No Human Agent tag on WhatsApp.
 - **Meta Conversation**: one per (channel, PSID), unique from `on_doctype_update`. Linked to a CRM Lead or Deal;
   `last_inbound_at` drives the reply window (`window.send_mode`): 24 hours, or 7 days with Settings → Human Agent
   Replies on, past 24 hours sent as `"messaging_type": "MESSAGE_TAG", "tag": "HUMAN_AGENT"` (Meta grants the
@@ -57,8 +68,10 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 - `inbound.py`: one event per savepoint (all its messages land or none); idempotent by message id; leads,
   attachments, read receipts, CRM notifications (type `Messenger`, added by a Property Setter); `retry_pending`
   every 5 min, `purge_events` daily; `retry_failed` behind the Failed event's Retry button (System Manager).
-- `outbound.py`: whitelisted `has_conversations`, `get_threads`, `send_message` for sales roles with access to the
-  lead or deal. A send and its echo can race; whichever insert comes second finds the first.
+- `outbound.py`: whitelisted `has_conversations`, `get_threads`, `send_message` (text, or a WhatsApp `template` row)
+  for sales roles with access to the lead or deal.
+- `whatsapp.py`: template sync (daily scheduler `sync_all_templates`) and parameter filling; `templates.py` (pure):
+  which listed templates can be sent, and filling `{{n}}`. A send and its echo can race; whichever insert comes second finds the first.
 - `crm_form_script.js` → two `CRM Form Script` records (Lead, Deal) written by `install.py` on every migrate.
 - `install.py` (after_install + after_migrate, idempotent): lead source, notification type, settings defaults, form
   scripts. Communication's `meta_message_id` and `meta_conversation` are fixtures (`fixtures/custom_field.json`,

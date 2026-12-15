@@ -5,43 +5,55 @@ Only sales roles with access to the lead or deal see or answer its conversations
 inside the 24-hour window, or, with Meta Messaging Settings → Human Agent Replies on, inside 7 days as a
 ``HUMAN_AGENT``-tagged message (``window``); outside it the API refuses with the reason. The sent message is
 recorded under Meta's message id, so its echo (which may arrive before this request commits) is not
-recorded twice: whichever insert comes second finds the first."""
+recorded twice: whichever insert comes second finds the first.
+
+On WhatsApp there is no tag: inside 24 hours a reply is free text, and at any time an approved template of the
+channel can be sent, its parameters filled from the lead or deal (``whatsapp.parameters``). Outside 24 hours free
+text is refused."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import frappe
 from frappe import _
 from frappe.utils import get_fullname, now_datetime
-from meta_messaging import render
+from meta_messaging import render, whatsapp
 from meta_messaging.common import (
+	CHANNEL,
 	CHAT_MEDIUM,
 	COMMUNICATION,
 	CONVERSATION,
 	DEAL,
 	LEAD,
+	MESSENGER,
 	PREVIEW_CHARS,
 	SALES_ROLES,
+	WHATSAPP,
+	WHATSAPP_TEMPLATE,
 	channel_token,
 	graph,
 	settings,
 )
 from meta_messaging.graph import GraphError
 from meta_messaging.inbound import publish
+from meta_messaging.templates import fill
 from meta_messaging.window import HUMAN_AGENT, send_mode, window_closes_at
+
+if TYPE_CHECKING:
+	from meta_messaging.meta_messaging.doctype.meta_conversation.meta_conversation import MetaConversation
 
 THREAD_MESSAGES = 50
 
 
 def require_sales_role() -> None:
 	if not set(SALES_ROLES) & set(frappe.get_roles()):
-		frappe.throw(_("Only sales users can use Messenger"), frappe.PermissionError)
+		frappe.throw(_("Only sales users can use Meta conversations"), frappe.PermissionError)
 
 
 def require_access(doctype: str, name: str, permtype: str) -> None:
 	if doctype not in (LEAD, DEAL):
-		frappe.throw(_("Messenger conversations belong to leads and deals"))
+		frappe.throw(_("Meta conversations belong to leads and deals"))
 	if not frappe.has_permission(doctype, permtype, name):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
@@ -73,15 +85,15 @@ def has_conversations(reference_doctype: str, reference_name: str) -> bool:
 
 @frappe.whitelist()
 def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, Any]]:
-	"""Each conversation's latest messages as HTML, whether it can be answered, and until when.
-	Opening them marks them read."""
+	"""Each conversation's latest messages as HTML, whether it can be answered, until when, and on WhatsApp the
+	channel's approved templates. Opening them marks them read."""
 	require_sales_role()
 	require_access(reference_doctype, reference_name, "read")
 	now = now_datetime()
 	human_agent = bool(settings().human_agent_replies)
 	threads = []
 	for name in conversations_for(reference_doctype, reference_name):
-		conversation = frappe.get_doc(CONVERSATION, name)
+		conversation = cast("MetaConversation", frappe.get_doc(CONVERSATION, name))
 		messages = frappe.get_all(
 			COMMUNICATION,
 			filters={"meta_conversation": name},
@@ -99,14 +111,20 @@ def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, A
 			)
 			for m in reversed(messages)
 		]
-		open_now = send_mode(conversation.last_inbound_at, now, human_agent) is not None
-		closes = window_closes_at(conversation.last_inbound_at, human_agent)
+		on_whatsapp = conversation.platform == WHATSAPP
+		# The Human Agent tag is Messenger's and Instagram's; WhatsApp has templates instead.
+		tagged = human_agent and not on_whatsapp
+		open_now = send_mode(conversation.last_inbound_at, now, tagged) is not None
+		closes = window_closes_at(conversation.last_inbound_at, tagged)
+		templates = channel_templates(conversation.channel) if on_whatsapp else []
 		threads.append(
 			{
 				"name": name,
 				"participant_name": conversation.participant_name,
+				"platform": conversation.platform or MESSENGER,
 				"can_reply": open_now,
-				"html": render.thread_html(lines, open_now, closes, human_agent),
+				"templates": templates,
+				"html": render.thread_html(lines, open_now, closes, tagged, bool(templates)),
 			}
 		)
 		if conversation.unread:
@@ -114,18 +132,46 @@ def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, A
 	return threads
 
 
+def channel_templates(channel: str) -> list[dict[str, Any]]:
+	"""A WhatsApp channel's approved templates, for the reply dialog's picker."""
+	return frappe.get_all(
+		WHATSAPP_TEMPLATE,
+		filters={"parent": channel, "parenttype": CHANNEL, "parentfield": whatsapp.TEMPLATES_FIELD},
+		fields=["name", "template_name", "language", "parameter_count", "body"],
+		order_by="idx asc",
+	)
+
+
 @frappe.whitelist(methods=["POST"])
-def send_message(conversation: str, text: str) -> dict[str, str]:
+def send_message(conversation: str, text: str | None = None, template: str | None = None) -> dict[str, str]:
+	"""Send free text, or on WhatsApp an approved template (``template``: its row on the channel)."""
 	require_sales_role()
 	text = (text or "").strip()
-	if not text:
+	if not text and not template:
 		frappe.throw(_("Write a message first"))
-	doc = frappe.get_doc(CONVERSATION, conversation)
+	doc = cast("MetaConversation", frappe.get_doc(CONVERSATION, conversation))
 	if not doc.reference_name:
 		frappe.throw(_("Link this conversation to a lead or deal before replying"))
 	require_access(doc.reference_doctype, doc.reference_name, "write")
 	if not settings().enabled:
 		frappe.throw(_("Meta Messaging is turned off in Meta Messaging Settings"))
+	if doc.platform == WHATSAPP:
+		mid, sent = send_whatsapp(doc, text, template)
+	elif template:
+		frappe.throw(_("Templates are WhatsApp's; reply to a {0} conversation with text").format(_(doc.platform)))
+	else:
+		mid, sent = send_page_message(doc, text), text
+	record_sent(doc, mid, sent)
+	return {"message_id": mid}
+
+
+def refused(doc: Any, error: GraphError) -> NoReturn:
+	frappe.log_error(title="Meta Messaging: send failed", message=f"{error.code}/{error.subcode}: {error.message}")
+	frappe.throw(_("{0} refused the message: {1}").format(_(doc.platform or MESSENGER), error.message))
+
+
+def send_page_message(doc: Any, text: str) -> str:
+	"""Messenger or Instagram, through the Page: inside 24 hours, or tagged as a human agent's inside 7 days."""
 	human_agent = bool(settings().human_agent_replies)
 	mode = send_mode(doc.last_inbound_at, now_datetime(), human_agent)
 	if mode is None:
@@ -135,17 +181,40 @@ def send_message(conversation: str, text: str) -> dict[str, str]:
 				window, doc.participant_name
 			)
 		)
-
-	page_id = frappe.db.get_value("Meta Channel", doc.channel, "page_id")
+	page_id = str(frappe.db.get_value(CHANNEL, doc.channel, "page_id"))
 	tag = HUMAN_AGENT if mode == HUMAN_AGENT else None
 	try:
-		result = graph().send_text(page_id, channel_token(doc.channel), doc.participant_id, text, tag=tag)
+		return graph().send_text(page_id, channel_token(doc.channel), doc.participant_id, text, tag=tag).message_id
 	except GraphError as error:
-		frappe.log_error(title="Meta Messaging: send failed", message=f"{error.code}/{error.subcode}: {error.message}")
-		frappe.throw(_("Messenger refused the message: {0}").format(error.message))
+		refused(doc, error)
 
-	record_sent(doc, result.message_id, text)
-	return {"message_id": result.message_id}
+
+def send_whatsapp(doc: Any, text: str, template: str | None) -> tuple[str, str]:
+	"""A WhatsApp template (any time) or free text (inside 24 hours). Returns the wamid and the text as sent."""
+	phone_id = str(frappe.db.get_value(CHANNEL, doc.channel, "page_id"))
+	token = channel_token(doc.channel)
+	client = graph()
+	if template:
+		row = whatsapp.template_row(doc.channel, template)
+		values = whatsapp.parameters(row, doc.reference_doctype, doc.reference_name)
+		sent = fill(row.body or "", values) or row.template_name
+		try:
+			result = client.send_whatsapp_template(
+				phone_id, token, doc.participant_id, row.template_name, row.language, values
+			)
+		except GraphError as error:
+			refused(doc, error)
+		return result.message_id, sent
+	if send_mode(doc.last_inbound_at, now_datetime()) is None:
+		frappe.throw(
+			_("The 24-hour window has closed: send {0} an approved WhatsApp template instead.").format(
+				doc.participant_name
+			)
+		)
+	try:
+		return client.send_whatsapp_text(phone_id, token, doc.participant_id, text).message_id, text
+	except GraphError as error:
+		refused(doc, error)
 
 
 def recorded(mid: str) -> str | None:
@@ -174,7 +243,9 @@ def record_sent(conversation: Any, mid: str, text: str) -> None:
 					"communication_type": "Communication",
 					"communication_medium": CHAT_MEDIUM,
 					"sent_or_received": "Sent",
-					"subject": _("Messenger: {0}").format(conversation.participant_name),
+					"subject": _("{0}: {1}").format(
+						_(conversation.platform or MESSENGER), conversation.participant_name
+					),
 					"communication_date": at,
 					"delivery_status": "Sent",
 					"reference_doctype": conversation.reference_doctype,

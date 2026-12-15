@@ -57,6 +57,7 @@ class Graph:
 		self.answers: list[Response] = []
 		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, Any] | None]] = []
 		self.files: dict[str, Download] = {}
+		self.download_headers: list[dict[str, str]] = []
 
 	def transport(
 		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, Any] | None, timeout: float
@@ -66,7 +67,8 @@ class Graph:
 			raise AssertionError(f"unexpected Graph call {method} {url}")
 		return self.answers.pop(0)
 
-	def downloader(self, url: str, max_bytes: int, timeout: float) -> Download:
+	def downloader(self, url: str, max_bytes: int, timeout: float, headers: Mapping[str, str]) -> Download:
+		self.download_headers.append(dict(headers))
 		return self.files[url]
 
 
@@ -1128,7 +1130,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual((conversation.platform, conversation.referral_ref), ("Instagram", "ig-bio"))
 		stranger = self.deliver(self.instagram_payload("42", self.instagram_event("42", new_id(), "hi", "ig_4")))
 		error = frappe.db.get_value(common.WEBHOOK_EVENT, stranger, "error")
-		self.assertIn("No enabled Meta Channel for Page or Instagram account 42", str(error))
+		self.assertIn("No enabled Meta Channel for Page, Instagram account or WhatsApp number 42", str(error))
 
 	def test_lead_source_for_instagram_is_instagram(self) -> None:
 		self.assertEqual(inbound.lead_source(None, common.INSTAGRAM), common.INSTAGRAM_LEAD_SOURCE)

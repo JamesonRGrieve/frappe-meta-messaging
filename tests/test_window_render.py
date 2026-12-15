@@ -75,3 +75,5 @@ def test_thread_html_closed_window() -> None:
 	assert "The 24-hour reply window is closed" in thread_html([], window_open=False, closes_at=None)
 	closed = thread_html([], window_open=False, closes_at=NOW, human_agent=True)
 	assert "The 7-day human agent reply window is closed" in closed
+	template_only = thread_html([], window_open=False, closes_at=NOW, templates=True)
+	assert "only an approved WhatsApp template can be sent" in template_only

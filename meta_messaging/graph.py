@@ -12,13 +12,19 @@
   profile is ``GET /<IGSID>?fields=name,username`` (Instagram Messaging → User Profile API).
 - Instagram messages are sent like Messenger's, through the linked Page: ``POST /<PAGE_ID>/messages``
   with the Instagram-scoped ID as ``recipient.id`` and the Page token.
+- WhatsApp Cloud API: ``POST /<PHONE_NUMBER_ID>/messages`` with ``{"messaging_product": "whatsapp",
+  "recipient_type": "individual", "to": <wa_id>, "type": "text", "text": {"body": ...}}`` (``context.message_id``
+  for a reply), or ``"type": "template"`` with ``{"name", "language": {"code"}, "components": [{"type": "body",
+  "parameters": [{"type": "text", "text": ...}]}]}``. Success: ``{"contacts": [{"wa_id"}], "messages": [{"id":
+  <wamid>}]}``. Approved templates: ``GET /<WABA_ID>/message_templates`` (``data`` and cursor ``paging``). Media:
+  ``GET /<MEDIA_ID>`` answers its ``url``, which is fetched with the token as a Bearer header.
 
 The access token travels only as a query parameter and never appears in an error or log line made
 here: transport failures are reported without the URL."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,7 +56,13 @@ class Download:
 	content_type: str | None
 
 
-Downloader = Callable[[str, int, float], Download]
+# url, max_bytes, timeout, headers (WhatsApp media needs the token as an Authorization header).
+Downloader = Callable[[str, int, float, Mapping[str, str]], Download]
+WHATSAPP_PRODUCT = "whatsapp"
+TEMPLATE_FIELDS = ("name", "language", "category", "status", "parameter_format", "components")
+TEMPLATE_PAGE_SIZE = 100
+# A runaway cursor stops here: no WhatsApp Business Account holds 10 000 templates.
+MAX_TEMPLATE_PAGES = 100
 
 
 class GraphError(Exception):
@@ -93,11 +105,11 @@ def requests_transport(
 	return Response(status=reply.status_code, body=parsed)
 
 
-def requests_downloader(url: str, max_bytes: int, timeout: float) -> Download:
+def requests_downloader(url: str, max_bytes: int, timeout: float, headers: Mapping[str, str] | None = None) -> Download:
 	import requests
 
 	try:
-		with requests.get(url, stream=True, timeout=timeout) as reply:
+		with requests.get(url, stream=True, timeout=timeout, headers=dict(headers or {})) as reply:
 			reply.raise_for_status()
 			chunks = []
 			total = 0
@@ -196,4 +208,62 @@ class GraphClient:
 		return {key: str(result[key]) for key in fields if result.get(key)}
 
 	def download(self, url: str, max_bytes: int) -> Download:
-		return self.downloader(url, max_bytes, DOWNLOAD_TIMEOUT_S)
+		return self.downloader(url, max_bytes, DOWNLOAD_TIMEOUT_S, {})
+
+	# ------------------------------------------------------------ WhatsApp Cloud API
+
+	def send_whatsapp(self, phone_id: str, token: str, to: str, message: Mapping[str, Any]) -> SendResult:
+		"""Send one WhatsApp message (``message`` carries ``type`` and its part)."""
+		body = {"messaging_product": WHATSAPP_PRODUCT, "recipient_type": "individual", "to": to, **message}
+		result = self._call("POST", f"{phone_id}/messages", token, body=body)
+		messages = result.get("messages") if isinstance(result, dict) else None
+		if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict):
+			raise GraphError("The Graph API accepted the message but returned no message id")
+		contacts = result.get("contacts")
+		contact = contacts[0] if isinstance(contacts, list) and contacts and isinstance(contacts[0], dict) else {}
+		return SendResult(recipient_id=str(contact.get("wa_id") or to), message_id=str(messages[0]["id"]))
+
+	def send_whatsapp_text(
+		self, phone_id: str, token: str, to: str, text: str, reply_to_mid: str | None = None
+	) -> SendResult:
+		message: dict[str, Any] = {"type": "text", "text": {"body": text}}
+		if reply_to_mid:
+			message["context"] = {"message_id": reply_to_mid}
+		return self.send_whatsapp(phone_id, token, to, message)
+
+	def send_whatsapp_template(
+		self, phone_id: str, token: str, to: str, name: str, language: str, parameters: Sequence[str] = ()
+	) -> SendResult:
+		"""Send an approved template, its body's ``{{1}}``.. filled with ``parameters`` in order."""
+		template: dict[str, Any] = {"name": name, "language": {"code": language}}
+		if parameters:
+			template["components"] = [
+				{"type": "body", "parameters": [{"type": "text", "text": value} for value in parameters]}
+			]
+		return self.send_whatsapp(phone_id, token, to, {"type": "template", "template": template})
+
+	def message_templates(self, waba_id: str, token: str) -> list[dict[str, Any]]:
+		"""Every message template of a WhatsApp Business Account, all pages of them."""
+		templates: list[dict[str, Any]] = []
+		params = {"fields": ",".join(TEMPLATE_FIELDS), "limit": str(TEMPLATE_PAGE_SIZE)}
+		for _page in range(MAX_TEMPLATE_PAGES):
+			result = self._call("GET", f"{waba_id}/message_templates", token, params=params)
+			if not isinstance(result, dict):
+				break
+			data = result.get("data")
+			templates += [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+			paging = result.get("paging")
+			cursors = paging.get("cursors") if isinstance(paging, dict) else None
+			after = cursors.get("after") if isinstance(cursors, dict) else None
+			if not (isinstance(paging, dict) and paging.get("next") and after):
+				break
+			params = {**params, "after": str(after)}
+		return templates
+
+	def download_media(self, media_id: str, token: str, max_bytes: int) -> Download:
+		"""A WhatsApp media file: its URL from the Graph API, then the file with the token as a Bearer header."""
+		result = self._call("GET", media_id, token)
+		url = result.get("url") if isinstance(result, dict) else None
+		if not url:
+			raise GraphError("The Graph API returned no URL for the media")
+		return self.downloader(str(url), max_bytes, DOWNLOAD_TIMEOUT_S, {"Authorization": f"Bearer {token}"})

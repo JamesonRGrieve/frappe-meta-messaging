@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "hash",
  "creation": "2026-11-23 12:00:00.000000",
- "description": "A Facebook Page whose Messenger conversations come into the CRM.",
+ "description": "A Facebook Page whose Messenger (and Instagram) conversations, or a WhatsApp business number whose chats, come into the CRM.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -13,11 +13,14 @@
   "page_id",
   "page_name",
   "instagram_account_id",
+  "whatsapp_business_account_id",
   "column_break_a",
   "access_token",
   "lead_owner",
   "business",
-  "lead_type"
+  "lead_type",
+  "whatsapp_section",
+  "whatsapp_templates"
  ],
  "fields": [
   {
@@ -35,14 +38,16 @@
   },
   {
    "default": "Messenger",
+   "description": "Messenger: a Facebook Page (with its linked Instagram account). WhatsApp: one WhatsApp Cloud API business phone number.",
    "fieldname": "platform",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Platform",
-   "options": "Messenger",
+   "options": "Messenger\nWhatsApp",
    "reqd": 1
   },
   {
+   "depends_on": "eval:doc.platform=='Messenger'",
    "description": "Optional: the CRM's Facebook Page record (lead-ad sync). Its Page ID must match.",
    "fieldname": "facebook_page",
    "fieldtype": "Link",
@@ -50,20 +55,22 @@
    "options": "Facebook Page"
   },
   {
+   "description": "Messenger: the Page's numeric ID. WhatsApp: the phone number's Phone Number ID (WhatsApp Manager → API Setup), not the number itself.",
    "fieldname": "page_id",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Page ID",
+   "label": "Page / Phone Number ID",
    "reqd": 1,
    "unique": 1
   },
   {
-   "description": "Shown wherever the channel appears, with the platform.",
+   "description": "Shown wherever the channel appears, with the platform: the Page's name, or the business name or number.",
    "fieldname": "page_name",
    "fieldtype": "Data",
-   "label": "Page Name"
+   "label": "Name"
   },
   {
+   "depends_on": "eval:doc.platform=='Messenger'",
    "description": "Optional: the numeric ID of the Instagram professional account linked to this Page. Instagram DMs to it then land here too, answered through the Page with its token (which needs instagram_manage_messages).",
    "fieldname": "instagram_account_id",
    "fieldtype": "Data",
@@ -71,38 +78,59 @@
    "unique": 1
   },
   {
+   "depends_on": "eval:doc.platform=='WhatsApp'",
+   "description": "The WhatsApp Business Account the number belongs to (its numeric ID): its approved message templates are synced from it.",
+   "fieldname": "whatsapp_business_account_id",
+   "fieldtype": "Data",
+   "label": "WhatsApp Business Account ID",
+   "mandatory_depends_on": "eval:doc.platform=='WhatsApp'"
+  },
+  {
    "fieldname": "column_break_a",
    "fieldtype": "Column Break"
   },
   {
-   "description": "A Page access token with pages_messaging (a system user's token does not expire).",
+   "description": "Messenger: a Page access token with pages_messaging. WhatsApp: a system user's token with whatsapp_business_messaging and whatsapp_business_management. A system user's token does not expire.",
    "fieldname": "access_token",
    "fieldtype": "Password",
-   "label": "Page Access Token",
+   "label": "Access Token",
    "reqd": 1
   },
   {
-   "description": "Owner of leads created from this Page's conversations; notified of every new message on them.",
+   "description": "Owner of leads created from this channel's conversations; notified of every new message on them.",
    "fieldname": "lead_owner",
    "fieldtype": "Link",
    "label": "Lead Owner",
    "options": "User"
   },
   {
-   "description": "With CRM Multi Company installed: the CRM Business that leads from this Page belong to.",
+   "description": "With CRM Multi Company installed: the CRM Business that leads from this channel belong to.",
    "fieldname": "business",
    "fieldtype": "Data",
    "label": "CRM Business"
   },
   {
-   "description": "With CRM Multi Company installed: the CRM Lead Type that leads from this Page get.",
+   "description": "With CRM Multi Company installed: the CRM Lead Type that leads from this channel get.",
    "fieldname": "lead_type",
    "fieldtype": "Data",
    "label": "Lead Type"
+  },
+  {
+   "depends_on": "eval:doc.platform=='WhatsApp'",
+   "fieldname": "whatsapp_section",
+   "fieldtype": "Section Break",
+   "label": "WhatsApp Templates"
+  },
+  {
+   "description": "The account's approved templates, synced daily and by the Sync Templates button (name, language, category and parameter count come from Meta). Outside the 24-hour window only a template can be sent; fill Parameter Fields for each template with parameters.",
+   "fieldname": "whatsapp_templates",
+   "fieldtype": "Table",
+   "label": "Templates",
+   "options": "Meta WhatsApp Template"
   }
  ],
  "links": [],
- "modified": "2026-12-15 12:00:00.000000",
+ "modified": "2026-12-15 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Channel",

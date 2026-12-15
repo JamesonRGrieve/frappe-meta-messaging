@@ -1,0 +1,73 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 18:00:00.000000",
+ "description": "An approved WhatsApp message template of a WhatsApp channel, and the lead or deal fields its parameters take.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "template_name",
+  "language",
+  "category",
+  "parameter_count",
+  "parameter_fields",
+  "body"
+ ],
+ "fields": [
+  {
+   "fieldname": "template_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Template",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "language",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Language",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Category",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "parameter_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Parameters",
+   "read_only": 1
+  },
+  {
+   "description": "The CRM Lead or Deal fields that fill the body's {{1}}, {{2}}, ... in order, comma-separated (e.g. first_name, organization). Kept across syncs.",
+   "fieldname": "parameter_fields",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Parameter Fields"
+  },
+  {
+   "fieldname": "body",
+   "fieldtype": "Small Text",
+   "label": "Body",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-15 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Meta Messaging",
+ "name": "Meta WhatsApp Template",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

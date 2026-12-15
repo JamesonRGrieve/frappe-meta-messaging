@@ -67,9 +67,14 @@ class ThreadLine:
 
 
 def thread_html(
-	lines: list[ThreadLine], window_open: bool, closes_at: datetime | None, human_agent: bool = False
+	lines: list[ThreadLine],
+	window_open: bool,
+	closes_at: datetime | None,
+	human_agent: bool = False,
+	templates: bool = False,
 ) -> str:
-	"""A conversation, oldest first, with the reply window's state under it (7 days with human agent replies on)."""
+	"""A conversation, oldest first, with the reply window's state under it (7 days with human agent replies on;
+	on WhatsApp, ``templates``, an approved template can still be sent once it closes)."""
 	rows = []
 	for line in lines:
 		side = "text-ink-gray-9" if line.received else "text-ink-gray-6"
@@ -80,6 +85,8 @@ def thread_html(
 		)
 	if window_open and closes_at:
 		note = f"You can reply until {escape(closes_at.strftime('%Y-%m-%d %H:%M'))}."
+	elif templates:
+		note = "The 24-hour window is closed: only an approved WhatsApp template can be sent."
 	elif human_agent:
 		note = "The 7-day human agent reply window is closed. They have to message the Page again first."
 	else:

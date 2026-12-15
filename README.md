@@ -1,14 +1,14 @@
 # frappe-meta-messaging
 
-Facebook Messenger and Instagram Direct conversations in [Frappe CRM](https://github.com/frappe/crm). When someone
-messages your Facebook Page, or the Instagram professional account linked to it, the conversation lands on a CRM
-lead, and your team reads and answers it from the lead or deal.
+Facebook Messenger, Instagram Direct and WhatsApp conversations in [Frappe CRM](https://github.com/frappe/crm).
+When someone messages your Facebook Page, the Instagram professional account linked to it, or your WhatsApp business
+number, the conversation lands on a CRM lead, and your team reads and answers it from the lead or deal.
 
 - **Inbound:** a message from someone new creates a conversation and a CRM Lead (source *Facebook Messenger*,
   named from their Messenger profile when Meta allows it). Each message is a Chat Communication on the lead, so it
   shows in the lead's Activity timeline, carries over when the lead becomes a deal, and reopens the lead under
   CRM's own "reopen on new communication" setting. The lead's owner and assignees get a CRM notification.
-- **Replies:** a **Messenger** button on leads and deals with a conversation opens the thread and a reply box.
+- **Replies:** a **Messages** button on leads and deals with a conversation opens the thread and a reply box.
   Replies go out as standard messages, which Meta allows only within 24 hours of the person's last message. With
   **Human Agent Replies** on (Meta Messaging Settings), a reply after that and up to 7 days goes out with Meta's
   `HUMAN_AGENT` tag; turn it on only once Meta has granted your app the Human Agent permission. The button says
@@ -27,10 +27,16 @@ channel), a System Manager can press **Retry** on the Failed event.
 - **Instagram:** give the Page's Meta Channel its linked **Instagram Account ID**. Instagram DMs to that account
   then become conversations on the same channel (platform *Instagram*): leads get the source *Instagram*, names
   come from the Instagram profile (else `@username`), replies go out through the Page with the same 24-hour and
-  Human Agent windows, and Instagram's read receipts mark replies Read. The CRM button is still labelled
-  **Messenger**.
-
-WhatsApp is planned as a further channel on the same model.
+  Human Agent windows, and Instagram's read receipts mark replies Read.
+- **WhatsApp:** a Meta Channel with platform *WhatsApp* is one business number of the WhatsApp Cloud API (its Phone
+  Number ID and WhatsApp Business Account ID). Leads get the source *WhatsApp*, the person's number as their mobile
+  number, and the name WhatsApp gives. Inside 24 hours of their last message a reply is free text. After that,
+  WhatsApp delivers only an approved message template: the channel keeps the account's approved templates (synced
+  daily and by its **Sync Templates** button), and each template names the lead or deal fields that fill its
+  parameters (**Parameter Fields**, e.g. `first_name`). A template can be sent at any time from the reply dialog;
+  free text outside 24 hours is refused. Read and failed statuses mark sent messages Read or Error (a failure is
+  logged with WhatsApp's reason). Templates with header media, header or button parameters, or named parameters
+  aren't offered.
 
 > **Status:** not yet run against a live Meta app. The Frappe-backed tests run against Meta's documented request
 > and response shapes.
@@ -60,7 +66,12 @@ Requires Frappe CRM (v16).
    `instagram_basic` and `instagram_manage_messages`, enter the account's ID on the Meta Channel, and in the Meta
    app's Instagram webhook use the same callback URL and verify token, subscribed to `messages` and
    `messaging_seen`.
-6. **Names (optional).** Lead names come from the Messenger profile only with Meta's *Business Asset User Profile
+6. **WhatsApp (optional).** Add the **WhatsApp** product to the Meta app, register the business number, and give a
+   system user a token with `whatsapp_business_messaging` and `whatsapp_business_management`. Make a Meta Channel
+   with platform *WhatsApp*, the number's **Phone Number ID** (not the number), the **WhatsApp Business Account
+   ID** and that token; press **Sync Templates** and fill each template's **Parameter Fields**. In the app's
+   WhatsApp configuration use the same callback URL and verify token, subscribed to `messages`.
+7. **Names (optional).** Lead names come from the Messenger profile only with Meta's *Business Asset User Profile
    Access*. Without it, leads are named `Messenger <id>` until someone renames them.
 
 While the Meta app is in Development mode, only people with a role on the app can message the Page through it,

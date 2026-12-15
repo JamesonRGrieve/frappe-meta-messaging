@@ -114,14 +114,14 @@ def test_instagram_profile_asks_for_name_and_username() -> None:
 
 
 def test_download_goes_through_the_downloader() -> None:
-	seen: list[tuple[str, int]] = []
+	seen: list[tuple[str, int, dict[str, str]]] = []
 
-	def downloader(url: str, max_bytes: int, timeout: float) -> Download:
-		seen.append((url, max_bytes))
+	def downloader(url: str, max_bytes: int, timeout: float, headers: Mapping[str, str]) -> Download:
+		seen.append((url, max_bytes, dict(headers)))
 		return Download(b"png", "image/png")
 
 	assert GraphClient(downloader=downloader).download("https://cdn/x.png", 10) == Download(b"png", "image/png")
-	assert seen == [("https://cdn/x.png", 10)]
+	assert seen == [("https://cdn/x.png", 10, {})]
 
 
 def test_profile_that_is_not_an_object_is_empty() -> None:
@@ -197,18 +197,122 @@ def test_requests_transport_failure_hides_the_token(monkeypatch: pytest.MonkeyPa
 
 def test_requests_downloader_streams_within_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 	reply = FakeReply(body=b"abcde", headers={"Content-Type": "image/png"})
-	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: reply)
+	seen: list[object] = []
+
+	def get(url: str, stream: bool, timeout: float, headers: dict[str, str]) -> FakeReply:
+		seen.append(headers)
+		return reply
+
+	monkeypatch.setattr(requests, "get", get)
 	assert graph.requests_downloader("https://cdn/x.png", 5, 5) == Download(b"abcde", "image/png")
+	assert graph.requests_downloader("https://cdn/x.png", 5, 5, {"Authorization": "Bearer t"}).content == b"abcde"
+	assert seen == [{}, {"Authorization": "Bearer t"}]
 
 
 def test_requests_downloader_stops_past_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: FakeReply(body=b"abcdef"))
+	monkeypatch.setattr(requests, "get", lambda url, stream, timeout, headers: FakeReply(body=b"abcdef"))
 	with pytest.raises(graph.DownloadTooLarge):
 		graph.requests_downloader("https://cdn/x.png", 3, 5)
 
 
 def test_requests_downloader_http_error_is_a_graph_error(monkeypatch: pytest.MonkeyPatch) -> None:
 	reply = FakeReply(404, error=requests.HTTPError("404 for https://cdn/x.png?sig=secret"))
-	monkeypatch.setattr(requests, "get", lambda url, stream, timeout: reply)
+	monkeypatch.setattr(requests, "get", lambda url, stream, timeout, headers: reply)
 	with pytest.raises(GraphError, match=r"Could not download the attachment \(HTTPError\)"):
 		graph.requests_downloader("https://cdn/x.png", 3, 5)
+
+
+# WhatsApp Cloud API
+
+PHONE_ID = "106540352242922"
+WA_ID = "16505551234"
+WABA_ID = "102290129340398"
+
+
+def whatsapp_sent(wamid: str = "wamid.HBgL") -> Response:
+	return Response(
+		200,
+		{"messaging_product": "whatsapp", "contacts": [{"input": WA_ID, "wa_id": WA_ID}], "messages": [{"id": wamid}]},
+	)
+
+
+def test_whatsapp_text_request_and_result() -> None:
+	transport = Recorder(whatsapp_sent())
+	client = GraphClient(transport=transport)
+	result = client.send_whatsapp_text(PHONE_ID, TOKEN, WA_ID, "Hello", reply_to_mid="wamid.in")
+	assert result == SendResult(recipient_id=WA_ID, message_id="wamid.HBgL")
+	((method, url, params, body, _timeout),) = transport.calls
+	assert (method, params) == ("POST", {"access_token": TOKEN})
+	assert url == f"https://graph.facebook.com/{DEFAULT_API_VERSION}/{PHONE_ID}/messages"
+	assert body == {
+		"messaging_product": "whatsapp",
+		"recipient_type": "individual",
+		"to": WA_ID,
+		"type": "text",
+		"text": {"body": "Hello"},
+		"context": {"message_id": "wamid.in"},
+	}
+
+
+def test_whatsapp_template_with_and_without_parameters() -> None:
+	transport = Recorder(whatsapp_sent("wamid.1"), Response(200, {"messages": [{"id": "wamid.2"}]}))
+	client = GraphClient(transport=transport)
+	client.send_whatsapp_template(PHONE_ID, TOKEN, WA_ID, "order_update", "en_US", ["Ada", "#42"])
+	result = client.send_whatsapp_template(PHONE_ID, TOKEN, WA_ID, "hello_world", "en_US")
+	assert result == SendResult(recipient_id=WA_ID, message_id="wamid.2")
+	first, second = (call[3] for call in transport.calls)
+	assert first is not None and second is not None
+	assert first["template"] == {
+		"name": "order_update",
+		"language": {"code": "en_US"},
+		"components": [
+			{"type": "body", "parameters": [{"type": "text", "text": "Ada"}, {"type": "text", "text": "#42"}]}
+		],
+	}
+	assert second["type"] == "template"
+	assert second["template"] == {"name": "hello_world", "language": {"code": "en_US"}}
+
+
+@pytest.mark.parametrize("body", [{}, {"messages": []}, {"messages": ["x"]}, None])
+def test_whatsapp_send_without_a_message_id_fails(body: object) -> None:
+	with pytest.raises(GraphError, match="no message id"):
+		GraphClient(transport=Recorder(Response(200, body))).send_whatsapp_text(PHONE_ID, TOKEN, WA_ID, "x")
+
+
+def test_message_templates_follow_the_cursor() -> None:
+	transport = Recorder(
+		Response(
+			200, {"data": [{"name": "a"}, "x"], "paging": {"cursors": {"after": "c1"}, "next": "https://graph/next"}}
+		),
+		Response(200, {"data": [{"name": "b"}], "paging": {"cursors": {"after": "c2"}}}),
+	)
+	assert GraphClient(transport=transport).message_templates(WABA_ID, TOKEN) == [{"name": "a"}, {"name": "b"}]
+	first, second = (call[2] for call in transport.calls)
+	assert first == {"fields": ",".join(graph.TEMPLATE_FIELDS), "limit": "100", "access_token": TOKEN}
+	assert second["after"] == "c1"
+	assert transport.calls[0][1].endswith(f"/{WABA_ID}/message_templates")
+
+
+def test_message_templates_stop_on_an_odd_reply_or_a_runaway_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
+	assert GraphClient(transport=Recorder(Response(200, None))).message_templates(WABA_ID, TOKEN) == []
+	assert GraphClient(transport=Recorder(Response(200, {"data": "x"}))).message_templates(WABA_ID, TOKEN) == []
+	monkeypatch.setattr(graph, "MAX_TEMPLATE_PAGES", 2)
+	endless = {"data": [{"name": "a"}], "paging": {"cursors": {"after": "c"}, "next": "https://graph/next"}}
+	transport = Recorder(Response(200, endless), Response(200, endless), Response(200, endless))
+	assert len(GraphClient(transport=transport).message_templates(WABA_ID, TOKEN)) == 2
+
+
+def test_media_is_fetched_with_the_token_as_a_bearer_header() -> None:
+	seen: list[tuple[str, dict[str, str]]] = []
+
+	def downloader(url: str, max_bytes: int, timeout: float, headers: Mapping[str, str]) -> Download:
+		seen.append((url, dict(headers)))
+		return Download(b"jpg", "image/jpeg")
+
+	transport = Recorder(Response(200, {"url": "https://lookaside/m", "mime_type": "image/jpeg"}), Response(200, {}))
+	client = GraphClient(transport=transport, downloader=downloader)
+	assert client.download_media("media-1", TOKEN, 10) == Download(b"jpg", "image/jpeg")
+	assert seen == [("https://lookaside/m", {"Authorization": f"Bearer {TOKEN}"})]
+	assert transport.calls[0][1].endswith("/media-1")
+	with pytest.raises(GraphError, match="no URL"):
+		client.download_media("media-2", TOKEN, 10)

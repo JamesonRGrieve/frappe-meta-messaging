@@ -22,7 +22,17 @@ with ``"object": "instagram"`` and the Instagram professional account's ID as ``
 
 Anything else (postbacks without a referral, reactions, handovers, ...) is returned as ``UnhandledEvent``
 so the caller can log it. Retries can reorder events, so they come back sorted by timestamp. A payload whose
-shape doesn't match raises ``PayloadError`` naming the missing part, never a silent skip."""
+shape doesn't match raises ``PayloadError`` naming the missing part, never a silent skip.
+
+WhatsApp Cloud API (``"object": "whatsapp_business_account"``) has its own shape: ``entry[].changes[]``
+with ``field`` and ``value``; a ``messages`` change's value carries ``metadata.phone_number_id`` (the
+business number, this app's channel key), ``contacts[]`` (``wa_id`` and ``profile.name``), ``messages[]``
+(``from``, ``id``, ``timestamp`` in seconds as a string, ``type`` and a part named by the type: ``text.body``;
+``image``/``audio``/``video``/``document``/``sticker`` with a media ``id`` and an optional ``caption``;
+``button.text``; ``interactive.button_reply``/``list_reply`` with a ``title``; ``context.id`` for a reply;
+``referral`` from a Click-to-WhatsApp ad, ``source_type`` and ``source_id``) and ``statuses[]`` (``id``
+of the business's own message, ``recipient_id``, ``status`` sent/delivered/read/failed, ``timestamp`` and,
+when failed, ``errors[]`` with a ``title``). Other change fields come back unhandled."""
 
 from __future__ import annotations
 
@@ -31,7 +41,12 @@ from typing import Any
 
 MESSENGER_OBJECT = "page"
 INSTAGRAM_OBJECT = "instagram"
-OBJECTS = (MESSENGER_OBJECT, INSTAGRAM_OBJECT)
+WHATSAPP_OBJECT = "whatsapp_business_account"
+OBJECTS = (MESSENGER_OBJECT, INSTAGRAM_OBJECT, WHATSAPP_OBJECT)
+# WhatsApp media message types, and the attachment type each becomes (a document is a file).
+WHATSAPP_MEDIA = {"image": "image", "audio": "audio", "video": "video", "document": "file", "sticker": "sticker"}
+WHATSAPP_CHANGE_KINDS = ("messages", "statuses")
+WHATSAPP_AD = "ad"
 KNOWN_EVENT_KEYS = ("message", "delivery", "read")
 ENVELOPE_KEYS = ("sender", "recipient", "timestamp")
 BATCH_KEYS = ("messaging", "standby")
@@ -43,9 +58,12 @@ class PayloadError(ValueError):
 
 @dataclass(frozen=True)
 class Attachment:
+	"""A Messenger attachment has a ``url``; a WhatsApp one a ``media_id`` fetched through the Graph API."""
+
 	type: str
 	url: str | None = None
 	sticker_id: str | None = None
+	media_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +92,8 @@ class MessageEvent:
 	app_id: str | None = None
 	metadata: str | None = None
 	referral: Referral | None = None
+	# The name the payload itself gives the person (WhatsApp's contacts[].profile.name).
+	sender_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,13 +125,25 @@ class ReferralEvent:
 
 
 @dataclass(frozen=True)
+class StatusEvent:
+	"""A WhatsApp message the business sent (``mid``) changed status: sent, delivered, read or failed."""
+
+	page_id: str
+	psid: str
+	timestamp_ms: int
+	mid: str
+	status: str
+	error: str | None = None
+
+
+@dataclass(frozen=True)
 class UnhandledEvent:
 	page_id: str
 	timestamp_ms: int
 	kinds: tuple[str, ...] = field(default_factory=tuple)
 
 
-Event = MessageEvent | DeliveryEvent | ReadEvent | ReferralEvent | UnhandledEvent
+Event = MessageEvent | DeliveryEvent | ReadEvent | ReferralEvent | StatusEvent | UnhandledEvent
 
 
 def _require(mapping: Any, key: str, where: str) -> Any:
@@ -243,8 +275,111 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 	return UnhandledEvent(page_id=page_id, timestamp_ms=timestamp, kinds=kinds)
 
 
+def _seconds(value: Any, where: str) -> int:
+	"""WhatsApp's timestamps: epoch seconds, sent as a string of digits."""
+	if isinstance(value, str) and value.isdigit():
+		return int(value)
+	return _int(value, where)
+
+
+def _list(value: Any, where: str) -> list[Any]:
+	if value is None:
+		return []
+	if not isinstance(value, list):
+		raise PayloadError(f"{where}: not a list")
+	return value
+
+
+def _whatsapp_part(message: dict[str, Any], kind: str) -> tuple[str | None, tuple[Attachment, ...]]:
+	"""A WhatsApp message's text and attachments, from the part its type names."""
+	part = message.get(kind)
+	part = part if isinstance(part, dict) else {}
+	if kind == "text":
+		return _text(part.get("body")), ()
+	if kind in WHATSAPP_MEDIA:
+		media = Attachment(type=WHATSAPP_MEDIA[kind], media_id=_text(part.get("id")))
+		return _text(part.get("caption")), (media,)
+	if kind == "button":
+		return _text(part.get("text")), ()
+	if kind == "interactive":
+		reply = part.get("button_reply") or part.get("list_reply")
+		return (_text(reply.get("title")) if isinstance(reply, dict) else None), ()
+	# location, contacts, reaction, unsupported, ...: shown as a label.
+	return None, (Attachment(type=kind),)
+
+
+def _whatsapp_referral(raw: Any, where: str) -> Referral | None:
+	if raw is None:
+		return None
+	if not isinstance(raw, dict):
+		raise PayloadError(f"{where}: not an object")
+	ad = raw.get("source_type") == WHATSAPP_AD
+	return Referral(source="ADS" if ad else _text(raw.get("source_type")), ad_id=_text(raw.get("source_id")))
+
+
+def _whatsapp_message(phone_id: str, message: Any, names: dict[str, str], where: str) -> MessageEvent:
+	if not isinstance(message, dict):
+		raise PayloadError(f"{where}: not an object")
+	wa_id = str(_require(message, "from", where))
+	kind = str(_require(message, "type", where))
+	text, attachments = _whatsapp_part(message, kind)
+	context = message.get("context")
+	return MessageEvent(
+		page_id=phone_id,
+		psid=wa_id,
+		timestamp_ms=_seconds(_require(message, "timestamp", where), f"{where}.timestamp") * 1000,
+		mid=str(_require(message, "id", where)),
+		is_echo=False,
+		text=text,
+		attachments=attachments,
+		reply_to_mid=_text(context.get("id")) if isinstance(context, dict) else None,
+		referral=_whatsapp_referral(message.get("referral"), f"{where}.referral"),
+		sender_name=names.get(wa_id),
+	)
+
+
+def _whatsapp_status(phone_id: str, status: Any, where: str) -> StatusEvent:
+	if not isinstance(status, dict):
+		raise PayloadError(f"{where}: not an object")
+	errors = status.get("errors")
+	first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+	return StatusEvent(
+		page_id=phone_id,
+		psid=str(_require(status, "recipient_id", where)),
+		timestamp_ms=_seconds(_require(status, "timestamp", where), f"{where}.timestamp") * 1000,
+		mid=str(_require(status, "id", where)),
+		status=str(_require(status, "status", where)),
+		error=_text(first.get("title") or first.get("message")),
+	)
+
+
+def _whatsapp(entry: dict[str, Any], where: str) -> list[Event]:
+	"""The events in one WhatsApp entry's changes."""
+	events: list[Event] = []
+	for index, change in enumerate(_list(entry.get("changes"), f"{where}.changes")):
+		part = f"{where}.changes[{index}]"
+		if not isinstance(change, dict):
+			raise PayloadError(f"{part}: not an object")
+		if change.get("field") != "messages":
+			events.append(UnhandledEvent(page_id=str(entry["id"]), timestamp_ms=0, kinds=(str(change.get("field")),)))
+			continue
+		value = _require(change, "value", part)
+		metadata = _require(value, "metadata", f"{part}.value")
+		phone_id = str(_require(metadata, "phone_number_id", f"{part}.value.metadata"))
+		names = {
+			str(contact.get("wa_id")): str(contact["profile"]["name"])
+			for contact in _list(value.get("contacts"), f"{part}.value.contacts")
+			if isinstance(contact, dict) and isinstance(contact.get("profile"), dict) and contact["profile"].get("name")
+		}
+		for position, message in enumerate(_list(value.get("messages"), f"{part}.value.messages")):
+			events.append(_whatsapp_message(phone_id, message, names, f"{part}.value.messages[{position}]"))
+		for position, status in enumerate(_list(value.get("statuses"), f"{part}.value.statuses")):
+			events.append(_whatsapp_status(phone_id, status, f"{part}.value.statuses[{position}]"))
+	return events
+
+
 def parse_payload(payload: Any) -> list[Event]:
-	"""Every event in a Messenger or Instagram webhook payload, oldest first."""
+	"""Every event in a Messenger, Instagram or WhatsApp webhook payload, oldest first."""
 	if _require(payload, "object", "payload") not in OBJECTS:
 		raise PayloadError(f"payload.object: {payload['object']!r} is not one of {OBJECTS!r}")
 	entries = _require(payload, "entry", "payload")
@@ -254,6 +389,9 @@ def parse_payload(payload: Any) -> list[Event]:
 	for index, entry in enumerate(entries):
 		where = f"entry[{index}]"
 		page_id = str(_require(entry, "id", where))
+		if payload["object"] == WHATSAPP_OBJECT:
+			events += _whatsapp(entry, where)
+			continue
 		# Standby events (another app holds the thread) are not this app's to answer; record them unhandled.
 		for key in BATCH_KEYS:
 			batch = entry.get(key) or []
@@ -278,8 +416,19 @@ def summary(payload: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 	for entry in entries if isinstance(entries, list) else []:
 		if not isinstance(entry, dict):
 			continue
-		if "id" in entry and str(entry["id"]) not in pages:
+		# A WhatsApp entry is named by its business account; its changes name the phone number, the channel's key.
+		changes = entry.get("changes")
+		if "id" in entry and str(entry["id"]) not in pages and not isinstance(changes, list):
 			pages.append(str(entry["id"]))
+		for change in changes if isinstance(changes, list) else []:
+			value = change.get("value") if isinstance(change, dict) else None
+			if not isinstance(value, dict):
+				continue
+			metadata = value.get("metadata")
+			phone_id = metadata.get("phone_number_id") if isinstance(metadata, dict) else None
+			if phone_id and str(phone_id) not in pages:
+				pages.append(str(phone_id))
+			kinds.update(key for key in WHATSAPP_CHANGE_KINDS if value.get(key))
 		for key in BATCH_KEYS:
 			batch = entry.get(key)
 			for event in batch if isinstance(batch, list) else []:

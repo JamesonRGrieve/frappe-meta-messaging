@@ -20,7 +20,7 @@ class MetaConversation(Document):
 		last_message_preview: DF.SmallText | None
 		participant_id: DF.Data
 		participant_name: DF.Data | None
-		platform: DF.Literal["Messenger", "Instagram"]
+		platform: DF.Literal["Messenger", "Instagram", "WhatsApp"]
 		reference_doctype: DF.Literal["", "CRM Lead", "CRM Deal"]
 		reference_name: DF.DynamicLink | None
 		referral_ad_id: DF.Data | None

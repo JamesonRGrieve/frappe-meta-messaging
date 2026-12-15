@@ -14,6 +14,7 @@ from meta_messaging.events import (
 	ReadEvent,
 	Referral,
 	ReferralEvent,
+	StatusEvent,
 	UnhandledEvent,
 	parse_payload,
 	summary,
@@ -316,4 +317,127 @@ def test_events_sorted_oldest_first_across_entries() -> None:
 )
 def test_malformed_payloads_fail_loudly(payload: object, message: str) -> None:
 	with pytest.raises(PayloadError, match=message.replace("[", r"\[").replace("]", r"\]")):
+		parse_payload(payload)
+
+
+# WhatsApp Cloud API (webhooks reference: messages and statuses)
+
+PHONE_ID = "106540352242922"
+WA_ID = "16505551234"
+
+
+def whatsapp(*changes: object) -> dict[str, Any]:
+	return {"object": "whatsapp_business_account", "entry": [{"id": "102290129340398", "changes": list(changes)}]}
+
+
+def messages_change(**value: object) -> dict[str, Any]:
+	return {
+		"field": "messages",
+		"value": {"messaging_product": "whatsapp", "metadata": {"phone_number_id": PHONE_ID}, **value},
+	}
+
+
+def wa_message(kind: str, **part: object) -> dict[str, Any]:
+	return {"from": WA_ID, "id": f"wamid.{kind}", "timestamp": "1603059201", "type": kind, **part}
+
+
+def test_whatsapp_messages_of_every_kind() -> None:
+	payload = whatsapp(
+		messages_change(
+			contacts=[{"profile": {"name": "Kerry Fisher"}, "wa_id": WA_ID}, {"wa_id": "1"}, "x"],
+			messages=[
+				wa_message("text", text={"body": "Hello"}, context={"id": "wamid.earlier"}),
+				wa_message("image", image={"id": "media-1", "caption": "the part"}),
+				wa_message("document", document={"id": "media-2"}),
+				wa_message("button", button={"text": "Yes please"}),
+				wa_message("interactive", interactive={"list_reply": {"title": "Tuesday"}}),
+				wa_message("interactive", interactive={"type": "nfm_reply"}),
+				wa_message("location", location={"latitude": 1, "longitude": 2}),
+				wa_message("text"),
+			],
+		)
+	)
+	events = parse_payload(payload)
+	assert all(isinstance(e, MessageEvent) for e in events)
+	text, image, document, button, listed, unknown_reply, location, empty = (
+		e for e in events if isinstance(e, MessageEvent)
+	)
+	assert text == MessageEvent(
+		page_id=PHONE_ID,
+		psid=WA_ID,
+		timestamp_ms=1603059201000,
+		mid="wamid.text",
+		is_echo=False,
+		text="Hello",
+		reply_to_mid="wamid.earlier",
+		sender_name="Kerry Fisher",
+	)
+	assert (image.text, image.attachments) == ("the part", (Attachment(type="image", media_id="media-1"),))
+	assert (document.text, document.attachments) == (None, (Attachment(type="file", media_id="media-2"),))
+	assert (button.text, listed.text, unknown_reply.text) == ("Yes please", "Tuesday", None)
+	assert location.attachments == (Attachment(type="location"),)
+	assert (empty.text, empty.attachments) == (None, ())
+
+
+def test_whatsapp_referral_from_an_ad_or_elsewhere() -> None:
+	ad = wa_message("text", text={"body": "hi"}, referral={"source_type": "ad", "source_id": "120"})
+	post = wa_message("text", text={"body": "hi"}, referral={"source_type": "post"})
+	first, second = parse_payload(whatsapp(messages_change(messages=[ad, post])))
+	assert isinstance(first, MessageEvent) and isinstance(second, MessageEvent)
+	assert first.referral == Referral(source="ADS", ad_id="120")
+	assert second.referral == Referral(source="post")
+
+
+def test_whatsapp_statuses_and_other_fields() -> None:
+	payload = whatsapp(
+		messages_change(
+			statuses=[
+				{"id": "wamid.out", "recipient_id": WA_ID, "status": "read", "timestamp": 1603086313},
+				{
+					"id": "wamid.bad",
+					"recipient_id": WA_ID,
+					"status": "failed",
+					"timestamp": "1603086314",
+					"errors": [{"code": 131047, "title": "Re-engagement message"}],
+				},
+			]
+		),
+		{"field": "message_template_status_update", "value": {}},
+	)
+	other, read, failed = parse_payload(payload)
+	assert other == UnhandledEvent(page_id="102290129340398", timestamp_ms=0, kinds=("message_template_status_update",))
+	assert read == StatusEvent(page_id=PHONE_ID, psid=WA_ID, timestamp_ms=1603086313000, mid="wamid.out", status="read")
+	assert isinstance(failed, StatusEvent)
+	assert (failed.status, failed.error) == ("failed", "Re-engagement message")
+
+
+def test_whatsapp_summary_names_the_phone_number() -> None:
+	payload = whatsapp(
+		messages_change(messages=[wa_message("text", text={"body": "x"})]),
+		messages_change(statuses=[]),
+		{"field": "messages", "value": {"metadata": "x"}},
+		{"field": "other"},
+		"x",
+	)
+	assert summary(payload) == ("whatsapp_business_account", (PHONE_ID,), ("messages",))
+
+
+@pytest.mark.parametrize(
+	("payload", "message"),
+	[
+		(whatsapp("x"), r"changes\[0\]: not an object"),
+		({"object": "whatsapp_business_account", "entry": [{"id": "1", "changes": {}}]}, "changes: not a list"),
+		(whatsapp({"field": "messages"}), "missing 'value'"),
+		(whatsapp({"field": "messages", "value": {}}), "missing 'metadata'"),
+		(whatsapp(messages_change(messages=["x"])), r"messages\[0\]: not an object"),
+		(whatsapp(messages_change(messages={})), "messages: not a list"),
+		(whatsapp(messages_change(contacts="x")), "contacts: not a list"),
+		(whatsapp(messages_change(messages=[wa_message("text", timestamp="soon")])), "timestamp: not a number"),
+		(whatsapp(messages_change(messages=[wa_message("text", referral="x")])), "referral: not an object"),
+		(whatsapp(messages_change(statuses=["x"])), r"statuses\[0\]: not an object"),
+		(whatsapp(messages_change(statuses=[{"id": "w", "status": "sent", "timestamp": 1}])), "missing 'recipient_id'"),
+	],
+)
+def test_malformed_whatsapp_payloads_fail_loudly(payload: object, message: str) -> None:
+	with pytest.raises(PayloadError, match=message):
 		parse_payload(payload)

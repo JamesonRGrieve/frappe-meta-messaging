@@ -5,7 +5,8 @@ app_name = "meta_messaging"
 app_title = "Meta Messaging"
 app_publisher = "Zephyrex Technologies Limited"
 app_description = (
-	"Facebook Messenger conversations in Frappe CRM: inbound messages on leads and deals, replies, read receipts"
+	"Messenger, Instagram and WhatsApp conversations in Frappe CRM: inbound messages on leads and deals, replies, "
+	"read receipts, WhatsApp templates"
 )
 app_email = "jameson@zephyrex.ca"
 app_license = "AGPL-3.0-or-later"
@@ -28,5 +29,6 @@ before_uninstall = "meta_messaging.install.before_uninstall"
 scheduler_events = {
 	# Events whose queued job was lost or failed get another go (up to inbound.MAX_ATTEMPTS).
 	"cron": {"*/5 * * * *": ["meta_messaging.inbound.retry_pending"]},
-	"daily": ["meta_messaging.inbound.purge_events"],
+	# WhatsApp channels' approved templates (whatsapp.py).
+	"daily": ["meta_messaging.inbound.purge_events", "meta_messaging.whatsapp.sync_all_templates"],
 }

@@ -44,7 +44,7 @@ class TestMetaChannel(IntegrationTestCase):
 		channel = self.make_channel()
 		frappe.db.set_value(common.CHANNEL, channel.name, "access_token", None)
 		frappe.db.delete("__Auth", {"doctype": common.CHANNEL, "name": channel.name})
-		with self.assertRaisesRegex(frappe.ValidationError, "has no Page access token"):
+		with self.assertRaisesRegex(frappe.ValidationError, "has no access token"):
 			common.channel_token(channel.name)
 
 	def test_channel_takes_its_page_from_crm_facebook_page(self) -> None:
