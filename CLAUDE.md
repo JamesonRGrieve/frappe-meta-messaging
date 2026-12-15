@@ -26,7 +26,9 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   or generic stamp ("Web Form", "Website"), never over a specific one such as "Referral" (the capturers'
   precedence rule, Frappe Development Manager 2026-12-10). This work is in the post-r3 batch; 5135391 is the r3 pin.
 - **Meta Conversation**: one per (channel, PSID), unique from `on_doctype_update`. Linked to a CRM Lead or Deal;
-  `last_inbound_at` drives the 24-hour window. Relinking moves its Communications.
+  `last_inbound_at` drives the reply window (`window.send_mode`): 24 hours, or 7 days with Settings → Human Agent
+  Replies on, past 24 hours sent as `"messaging_type": "MESSAGE_TAG", "tag": "HUMAN_AGENT"` (Meta grants the
+  Human Agent permission per app; the setting is off by default). Relinking moves its Communications.
 - **Messages are Communications** (medium Chat), keyed by the custom field `meta_message_id` (unique) and linked by
   `meta_conversation`. CRM's Activity timeline shows them (rendered as email cards; CRM has no tab extension point,
   and the operator chose no fork, 2026-11-23). CRM's own Communication hooks reopen or mark leads Replied.
@@ -57,8 +59,7 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 
 ## Not built yet
 
-Message tags (Human Agent, 7 days) for replies outside the window: the literal Send API tag fields weren't
-confirmed from Meta's docs, so outside the window the app refuses. Delivery receipts aren't stored (Communication
+Other message tags than Human Agent. Delivery receipts aren't stored (Communication
 has no delivered state). Postbacks (apart from their referral), reactions and handovers are acknowledged and not
 stored.
 

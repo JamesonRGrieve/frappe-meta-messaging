@@ -2,7 +2,8 @@
 """What the CRM's Messenger button calls: a lead or deal's conversations as threads, and replies.
 
 Only sales roles with access to the lead or deal see or answer its conversations. A reply is sent only
-inside the 24-hour window (``window``); outside it the API refuses with the reason. The sent message is
+inside the 24-hour window, or, with Meta Messaging Settings → Human Agent Replies on, inside 7 days as a
+``HUMAN_AGENT``-tagged message (``window``); outside it the API refuses with the reason. The sent message is
 recorded under Meta's message id, so its echo (which may arrive before this request commits) is not
 recorded twice: whichever insert comes second finds the first."""
 
@@ -28,7 +29,7 @@ from meta_messaging.common import (
 )
 from meta_messaging.graph import GraphError
 from meta_messaging.inbound import publish
-from meta_messaging.window import can_reply, window_closes_at
+from meta_messaging.window import HUMAN_AGENT, send_mode, window_closes_at
 
 THREAD_MESSAGES = 50
 
@@ -77,6 +78,7 @@ def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, A
 	require_sales_role()
 	require_access(reference_doctype, reference_name, "read")
 	now = now_datetime()
+	human_agent = bool(settings().human_agent_replies)
 	threads = []
 	for name in conversations_for(reference_doctype, reference_name):
 		conversation = frappe.get_doc(CONVERSATION, name)
@@ -97,14 +99,14 @@ def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, A
 			)
 			for m in reversed(messages)
 		]
-		open_now = can_reply(conversation.last_inbound_at, now)
-		closes = window_closes_at(conversation.last_inbound_at)
+		open_now = send_mode(conversation.last_inbound_at, now, human_agent) is not None
+		closes = window_closes_at(conversation.last_inbound_at, human_agent)
 		threads.append(
 			{
 				"name": name,
 				"participant_name": conversation.participant_name,
 				"can_reply": open_now,
-				"html": render.thread_html(lines, open_now, closes),
+				"html": render.thread_html(lines, open_now, closes, human_agent),
 			}
 		)
 		if conversation.unread:
@@ -124,16 +126,20 @@ def send_message(conversation: str, text: str) -> dict[str, str]:
 	require_access(doc.reference_doctype, doc.reference_name, "write")
 	if not settings().enabled:
 		frappe.throw(_("Meta Messaging is turned off in Meta Messaging Settings"))
-	if not can_reply(doc.last_inbound_at, now_datetime()):
+	human_agent = bool(settings().human_agent_replies)
+	mode = send_mode(doc.last_inbound_at, now_datetime(), human_agent)
+	if mode is None:
+		window = _("7-day human agent") if human_agent else _("24-hour")
 		frappe.throw(
-			_("The 24-hour reply window has closed. {0} has to message the Page again first.").format(
-				doc.participant_name
+			_("The {0} reply window has closed. {1} has to message the Page again first.").format(
+				window, doc.participant_name
 			)
 		)
 
 	page_id = frappe.db.get_value("Meta Channel", doc.channel, "page_id")
+	tag = HUMAN_AGENT if mode == HUMAN_AGENT else None
 	try:
-		result = graph().send_text(page_id, channel_token(doc.channel), doc.participant_id, text)
+		result = graph().send_text(page_id, channel_token(doc.channel), doc.participant_id, text, tag=tag)
 	except GraphError as error:
 		frappe.log_error(title="Meta Messaging: send failed", message=f"{error.code}/{error.subcode}: {error.message}")
 		frappe.throw(_("Messenger refused the message: {0}").format(error.message))

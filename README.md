@@ -8,8 +8,10 @@ Facebook Page, the conversation lands on a CRM lead, and your team reads and ans
   shows in the lead's Activity timeline, carries over when the lead becomes a deal, and reopens the lead under
   CRM's own "reopen on new communication" setting. The lead's owner and assignees get a CRM notification.
 - **Replies:** a **Messenger** button on leads and deals with a conversation opens the thread and a reply box.
-  Replies go out as standard messages, which Meta allows only within 24 hours of the person's last message. The
-  button says when the window has closed.
+  Replies go out as standard messages, which Meta allows only within 24 hours of the person's last message. With
+  **Human Agent Replies** on (Meta Messaging Settings), a reply after that and up to 7 days goes out with Meta's
+  `HUMAN_AGENT` tag; turn it on only once Meta has granted your app the Human Agent permission. The button says
+  when the window has closed.
 - **Replies from Meta's inbox** (Business Suite, the Page inbox) reach the timeline too, through Messenger's
   message echoes.
 - **Read receipts:** sent messages are marked Read when the person reads them.

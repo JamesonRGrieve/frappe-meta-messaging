@@ -525,6 +525,49 @@ class TestMetaMessaging(IntegrationTestCase):
 			outbound.send_message(conversation.name, "too late")
 		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
 
+	def human_agent_replies(self, on: int) -> None:
+		frappe.db.set_single_value(common.SETTINGS, "human_agent_replies", on)
+		frappe.clear_cache(doctype=common.SETTINGS)
+
+	def test_human_agent_reply_after_24_hours_is_tagged(self) -> None:
+		conversation = self.start_conversation(minutes_ago=3 * 24 * 60)
+		self.human_agent_replies(1)
+		self.addCleanup(self.human_agent_replies, 0)
+		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
+		self.assertTrue(thread["can_reply"])
+		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_human"}))
+		outbound.send_message(conversation.name, "Sorry for the wait")
+		self.assertEqual(
+			self.graph.calls[-1][3],
+			{
+				"recipient": {"id": self.psid},
+				"messaging_type": "MESSAGE_TAG",
+				"message": {"text": "Sorry for the wait"},
+				"tag": "HUMAN_AGENT",
+			},
+		)
+		self.assertEqual(self.messages(conversation.name)[-1].meta_message_id, "m_human")
+
+	def test_human_agent_reply_inside_24_hours_is_a_standard_one(self) -> None:
+		conversation = self.start_conversation()
+		self.human_agent_replies(1)
+		self.addCleanup(self.human_agent_replies, 0)
+		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_standard"}))
+		outbound.send_message(conversation.name, "Quick one")
+		self.assertEqual(self.graph.calls[-1][3]["messaging_type"], "RESPONSE")
+		self.assertNotIn("tag", self.graph.calls[-1][3])
+
+	def test_human_agent_reply_refused_after_7_days_without_calling_meta(self) -> None:
+		conversation = self.start_conversation(minutes_ago=7 * 24 * 60 + 1)
+		self.human_agent_replies(1)
+		self.addCleanup(self.human_agent_replies, 0)
+		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
+		self.assertFalse(thread["can_reply"])
+		self.assertIn("7-day human agent reply window is closed", thread["html"])
+		with self.assertRaisesRegex(frappe.ValidationError, "7-day human agent reply window"):
+			outbound.send_message(conversation.name, "far too late")
+		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
+
 	def test_meta_refusal_surfaces_and_records_nothing(self) -> None:
 		conversation = self.start_conversation()
 		self.graph.answers.append(

@@ -66,8 +66,10 @@ class ThreadLine:
 	read: bool = False
 
 
-def thread_html(lines: list[ThreadLine], window_open: bool, closes_at: datetime | None) -> str:
-	"""A conversation, oldest first, with the reply window's state under it."""
+def thread_html(
+	lines: list[ThreadLine], window_open: bool, closes_at: datetime | None, human_agent: bool = False
+) -> str:
+	"""A conversation, oldest first, with the reply window's state under it (7 days with human agent replies on)."""
 	rows = []
 	for line in lines:
 		side = "text-ink-gray-9" if line.received else "text-ink-gray-6"
@@ -78,6 +80,8 @@ def thread_html(lines: list[ThreadLine], window_open: bool, closes_at: datetime 
 		)
 	if window_open and closes_at:
 		note = f"You can reply until {escape(closes_at.strftime('%Y-%m-%d %H:%M'))}."
+	elif human_agent:
+		note = "The 7-day human agent reply window is closed. They have to message the Page again first."
 	else:
 		note = "The 24-hour reply window is closed. They have to message the Page again first."
 	body = "".join(rows) or "<p>No messages yet.</p>"

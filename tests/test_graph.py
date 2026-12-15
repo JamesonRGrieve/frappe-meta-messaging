@@ -41,6 +41,17 @@ def test_send_text_request_and_result() -> None:
 	assert timeout > 0
 
 
+def test_send_with_a_tag_is_a_tagged_message() -> None:
+	transport = Recorder(Response(200, {"recipient_id": PSID, "message_id": "m_tag"}))
+	GraphClient(transport=transport).send_text(PAGE, TOKEN, PSID, "Back to you", tag="HUMAN_AGENT")
+	assert transport.calls[0][3] == {
+		"recipient": {"id": PSID},
+		"messaging_type": "MESSAGE_TAG",
+		"message": {"text": "Back to you"},
+		"tag": "HUMAN_AGENT",
+	}
+
+
 def test_send_reply_carries_reply_to() -> None:
 	transport = Recorder(Response(200, {"recipient_id": PSID, "message_id": "m_2"}))
 	GraphClient(transport=transport).send_text(PAGE, TOKEN, PSID, "yes", reply_to_mid="m_1")

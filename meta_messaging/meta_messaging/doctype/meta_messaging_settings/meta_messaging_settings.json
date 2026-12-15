@@ -11,6 +11,7 @@
   "app_secret",
   "verify_token",
   "api_version",
+  "human_agent_replies",
   "leads_section",
   "create_leads",
   "lead_source",
@@ -60,6 +61,13 @@
    "fieldtype": "Data",
    "label": "Graph API Version",
    "reqd": 1
+  },
+  {
+   "default": "0",
+   "description": "Staff may reply for 7 days after the person's last message instead of 24 hours; past 24 hours a reply goes out with Meta's HUMAN_AGENT tag. Turn on only once Meta has granted the app the Human Agent permission: a tag used without it gets the app restricted.",
+   "fieldname": "human_agent_replies",
+   "fieldtype": "Check",
+   "label": "Human Agent Replies"
   },
   {
    "fieldname": "leads_section",
@@ -117,7 +125,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Messaging Settings",

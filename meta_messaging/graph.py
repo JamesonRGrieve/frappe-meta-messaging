@@ -3,6 +3,8 @@
 
 - Send (Messenger Platform → Send Messages): ``POST /<version>/<PAGE_ID>/messages?access_token=<Page
   token>`` with ``{"recipient": {"id": <PSID>}, "messaging_type": "RESPONSE", "message": {...}}``.
+  A message outside the 24-hour window carries a tag instead: ``"messaging_type": "MESSAGE_TAG"`` and
+  ``"tag": "HUMAN_AGENT"`` (Messenger Platform → Message Tags).
   Success: ``{"recipient_id": ..., "message_id": ...}``. Failure: an ``error`` object with ``code``,
   ``error_subcode`` and ``message``.
 - User Profile: ``GET /<PSID>?fields=first_name,last_name`` with the Page token. Needs Meta's Business
@@ -24,6 +26,7 @@ REQUEST_TIMEOUT_S = 30
 DOWNLOAD_TIMEOUT_S = 60
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
 RESPONSE_MESSAGING_TYPE = "RESPONSE"
+TAGGED_MESSAGING_TYPE = "MESSAGE_TAG"
 PROFILE_FIELDS = ("first_name", "last_name")
 SENDABLE_ATTACHMENT_TYPES = frozenset({"image", "audio", "video", "file"})
 
@@ -146,13 +149,22 @@ class GraphClient:
 		return response.body
 
 	def send(
-		self, page_id: str, token: str, psid: str, message: Mapping[str, Any], reply_to_mid: str | None = None
+		self,
+		page_id: str,
+		token: str,
+		psid: str,
+		message: Mapping[str, Any],
+		reply_to_mid: str | None = None,
+		tag: str | None = None,
 	) -> SendResult:
+		"""Send one message; with ``tag`` (e.g. ``HUMAN_AGENT``) it goes out as a tagged message."""
 		body: dict[str, Any] = {
 			"recipient": {"id": psid},
-			"messaging_type": RESPONSE_MESSAGING_TYPE,
+			"messaging_type": TAGGED_MESSAGING_TYPE if tag else RESPONSE_MESSAGING_TYPE,
 			"message": dict(message),
 		}
+		if tag:
+			body["tag"] = tag
 		if reply_to_mid:
 			body["reply_to"] = {"mid": reply_to_mid}
 		result = self._call("POST", f"{page_id}/messages", token, body=body)
@@ -160,8 +172,10 @@ class GraphClient:
 			raise GraphError("The Graph API accepted the message but returned no message id")
 		return SendResult(recipient_id=str(result.get("recipient_id") or psid), message_id=str(result["message_id"]))
 
-	def send_text(self, page_id: str, token: str, psid: str, text: str, reply_to_mid: str | None = None) -> SendResult:
-		return self.send(page_id, token, psid, {"text": text}, reply_to_mid)
+	def send_text(
+		self, page_id: str, token: str, psid: str, text: str, reply_to_mid: str | None = None, tag: str | None = None
+	) -> SendResult:
+		return self.send(page_id, token, psid, {"text": text}, reply_to_mid, tag)
 
 	def send_attachment_url(self, page_id: str, token: str, psid: str, kind: str, url: str) -> SendResult:
 		if kind not in SENDABLE_ATTACHMENT_TYPES:
