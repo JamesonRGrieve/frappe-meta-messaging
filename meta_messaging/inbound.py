@@ -401,12 +401,20 @@ def record_read(channel: str, event: ReadEvent) -> None:
 def recipients_for(conversation: Any) -> list[str]:
 	if not conversation.reference_name:
 		return []
-	from crm.api.doc import get_assigned_users
-
 	owner_field = "lead_owner" if conversation.reference_doctype == LEAD else "deal_owner"
 	owner = frappe.db.get_value(conversation.reference_doctype, conversation.reference_name, owner_field)
-	users = [owner, *get_assigned_users(conversation.reference_doctype, conversation.reference_name)]
-	return list(dict.fromkeys(user for user in users if user))
+	# The record's open assignments, read as CRM's crm.api.doc.get_assigned_users reads them (its return is untyped,
+	# and this job needs no permission check on the record).
+	assigned = frappe.get_all(
+		"ToDo",
+		filters={
+			"reference_type": conversation.reference_doctype,
+			"reference_name": conversation.reference_name,
+			"status": ("not in", ("Closed", "Cancelled")),
+		},
+		pluck="allocated_to",
+	)
+	return list(dict.fromkeys(str(user) for user in (owner, *assigned) if user))
 
 
 def notify(conversation: Any, text: str) -> None:

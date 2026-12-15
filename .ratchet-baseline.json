@@ -1,6 +1,6 @@
 {
-	"python_type_errors": 213,
-	"python_test_type_errors": 301,
+	"python_type_errors": 210,
+	"python_test_type_errors": 300,
 	"python_type_completeness": 0.0,
 	"python_dead_code": 3,
 	"js_type_errors": 10,
