@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 GRAPH_BASE_URL = "https://graph.facebook.com"
 # The version Meta's Send Messages guide uses in its examples (checked 2026-11-23).
@@ -126,14 +126,18 @@ def requests_downloader(url: str, max_bytes: int, timeout: float, headers: Mappi
 def _object(value: Any) -> dict[str, Any]:
 	"""A JSON object from a Graph reply, or an empty one when the part is missing or not an object."""
 	if isinstance(value, dict):
-		return value
+		return cast("dict[str, Any]", value)
 	return {}
+
+
+def _items(value: Any) -> list[Any]:
+	"""A JSON list from a Graph reply, or an empty one when the part is missing or not a list."""
+	return cast("list[Any]", value) if isinstance(value, list) else []
 
 
 def _objects(value: Any) -> list[dict[str, Any]]:
 	"""The JSON objects in a Graph reply's list; anything else is skipped."""
-	items: list[Any] = value if isinstance(value, list) else []
-	return [_object(item) for item in items if isinstance(item, dict)]
+	return [_object(item) for item in _items(value) if isinstance(item, dict)]
 
 
 def _error(response: Response) -> GraphError:
@@ -227,10 +231,10 @@ class GraphClient:
 		"""Send one WhatsApp message (``message`` carries ``type`` and its part)."""
 		body = {"messaging_product": WHATSAPP_PRODUCT, "recipient_type": "individual", "to": to, **message}
 		result = _object(self._call("POST", f"{phone_id}/messages", token, body=body))
-		messages: list[Any] = result.get("messages") if isinstance(result.get("messages"), list) else []
+		messages = _items(result.get("messages"))
 		if not messages or not isinstance(messages[0], dict):
 			raise GraphError("The Graph API accepted the message but returned no message id")
-		contacts: list[Any] = result.get("contacts") if isinstance(result.get("contacts"), list) else []
+		contacts = _items(result.get("contacts"))
 		contact = _object(contacts[0] if contacts else None)
 		return SendResult(recipient_id=str(contact.get("wa_id") or to), message_id=str(_object(messages[0])["id"]))
 

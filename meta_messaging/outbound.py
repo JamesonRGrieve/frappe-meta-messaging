@@ -12,12 +12,13 @@ channel can be sent (the composer's ``template`` choice), its parameters filled 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NoReturn
+from datetime import datetime
+from typing import TYPE_CHECKING, NoReturn
 
 import frappe
 from conversations.registry import Extra, Option, Sent, Window
 from frappe import _
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import now_datetime
 from meta_messaging import whatsapp
 from meta_messaging.common import CHANNEL, MESSENGER, WHATSAPP, WHATSAPP_TEMPLATE, channel_token, graph, settings
 from meta_messaging.graph import GraphError
@@ -36,8 +37,10 @@ def tagged(conversation: Conversation) -> bool:
 	return bool(settings().human_agent_replies) and conversation.platform != WHATSAPP
 
 
-def last_inbound(conversation: Conversation) -> Any:
-	return get_datetime(conversation.last_inbound_at) if conversation.last_inbound_at else None
+def last_inbound(conversation: Conversation) -> datetime | None:
+	"""When the person last wrote: a datetime from the database, or Frappe's YYYY-MM-DD HH:MM:SS text."""
+	at = conversation.last_inbound_at
+	return datetime.fromisoformat(str(at)) if at else None
 
 
 def reply_window(conversation: Conversation) -> Window:

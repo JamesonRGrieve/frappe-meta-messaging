@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 APPROVED = "APPROVED"
 NAMED = "NAMED"
@@ -32,8 +32,8 @@ class Template:
 
 def _objects(value: Any) -> list[dict[str, Any]]:
 	"""The JSON objects in a list (a template's components, a component's buttons); anything else is skipped."""
-	items: list[Any] = value if isinstance(value, list) else []
-	return [item for item in items if isinstance(item, dict)]
+	items = cast("list[Any]", value) if isinstance(value, list) else []
+	return [cast("dict[str, Any]", item) for item in items if isinstance(item, dict)]
 
 
 def _upper(part: dict[str, Any], key: str, default: str = "") -> str:
@@ -65,7 +65,7 @@ def _needs_other_values(raw: dict[str, Any]) -> bool:
 
 def sendable(raw: Any) -> Template | None:
 	"""The template, if this app can send it."""
-	template: dict[str, Any] = raw if isinstance(raw, dict) else {}
+	template = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
 	if template.get("status") != APPROVED or not template.get("name") or not template.get("language"):
 		return None
 	if _upper(template, "parameter_format") == NAMED or _needs_other_values(template):

@@ -162,7 +162,7 @@ class FakeReply:
 	def __enter__(self) -> FakeReply:
 		return self
 
-	def __exit__(self, *exc: object) -> bool:
+	def __exit__(self, *_exc: object) -> bool:
 		return False
 
 
@@ -180,12 +180,12 @@ def test_requests_transport_sends_json_and_parses_the_reply(monkeypatch: pytest.
 
 
 def test_requests_transport_reply_without_json(monkeypatch: pytest.MonkeyPatch) -> None:
-	monkeypatch.setattr(requests, "request", lambda *args, **kwargs: FakeReply(502))
+	monkeypatch.setattr(requests, "request", lambda *_args, **_kwargs: FakeReply(502))
 	assert graph.requests_transport("GET", "https://graph/x", {}, None, 5) == Response(502, None)
 
 
 def test_requests_transport_failure_hides_the_token(monkeypatch: pytest.MonkeyPatch) -> None:
-	def request(*args: object, **kwargs: object) -> FakeReply:
+	def request(*_args: object, **_kwargs: object) -> FakeReply:
 		raise requests.ConnectionError(f"https://graph/x?access_token={TOKEN}")
 
 	monkeypatch.setattr(requests, "request", request)

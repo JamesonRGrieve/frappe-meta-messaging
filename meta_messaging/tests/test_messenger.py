@@ -238,7 +238,11 @@ class TestMetaMessaging(IntegrationTestCase):
 	) -> WerkzeugResponse:
 		frappe.local.request = Request(
 			EnvironBuilder(
-				method=method, data=body, headers=headers or {}, query_string=query, content_type="application/json"
+				method=method,
+				data=body,
+				headers=list((headers or {}).items()),
+				query_string=query,
+				content_type="application/json",
 			).get_environ()
 		)
 		try:
@@ -336,7 +340,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 		self.profile()
 		self.processed(self.payload(self.text_event("timeline check")))
-		activities = get_activities(str(self.require().reference_name))[0]
+		activities = cast("list[dict[str, Any]]", get_activities(str(self.require().reference_name))[0])
 		self.assertTrue(
 			any(
 				a.get("activity_type") == "communication" and "timeline check" in (a["data"]["content"] or "")

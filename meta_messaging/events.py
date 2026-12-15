@@ -37,7 +37,7 @@ when failed, ``errors[]`` with a ``title``). Other change fields come back unhan
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 MESSENGER_OBJECT = "page"
 INSTAGRAM_OBJECT = "instagram"
@@ -287,26 +287,26 @@ def _list(value: Any, where: str) -> list[Any]:
 		return []
 	if not isinstance(value, list):
 		raise PayloadError(f"{where}: not a list")
-	return value
+	return cast("list[Any]", value)
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
 	if not isinstance(value, dict):
 		raise PayloadError(f"{where}: not an object")
-	return value
+	return cast("dict[str, Any]", value)
 
 
 def _array(value: Any) -> list[Any]:
 	"""An optional list: the list, or an empty one when it is missing or not a list."""
 	if isinstance(value, list):
-		return value
+		return cast("list[Any]", value)
 	return []
 
 
 def _object_or_empty(value: Any) -> dict[str, Any]:
 	"""An optional part: the object, or an empty one when it is missing or not an object."""
 	if isinstance(value, dict):
-		return value
+		return cast("dict[str, Any]", value)
 	return {}
 
 
