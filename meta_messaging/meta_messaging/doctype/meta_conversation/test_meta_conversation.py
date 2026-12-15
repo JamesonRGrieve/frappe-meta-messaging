@@ -1022,7 +1022,6 @@ class TestMetaMessaging(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Choose both"):
 			conversation.save()
 
-
 	# ------------------------------------------------------------ Instagram
 
 	def link_instagram(self) -> str:
