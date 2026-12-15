@@ -16,7 +16,7 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 def page_label(account_id: str) -> str:
 	"""The channel an entry's ID names (a Page ID, or an Instagram account ID), else the ID itself."""
-	return (
+	return str(
 		frappe.db.get_value(CHANNEL, {"page_id": account_id}, "title")
 		or frappe.db.get_value(CHANNEL, {"instagram_account_id": account_id}, "title")
 		or account_id

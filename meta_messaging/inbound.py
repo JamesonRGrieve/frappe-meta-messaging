@@ -191,7 +191,7 @@ def channel_for(account_id: str) -> tuple[str, str]:
 	for field, platform in (("page_id", MESSENGER), ("instagram_account_id", INSTAGRAM)):
 		channel = frappe.db.get_value(CHANNEL, {field: account_id, "enabled": 1}, "name")
 		if channel:
-			return channel, platform
+			return str(channel), platform
 	raise UnknownPage(f"No enabled Meta Channel for Page or Instagram account {account_id}")
 
 

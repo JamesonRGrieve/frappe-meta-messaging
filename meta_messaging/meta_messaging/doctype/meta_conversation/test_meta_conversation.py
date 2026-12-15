@@ -526,19 +526,30 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
 
 	def human_agent_replies(self, on: int) -> None:
-		frappe.db.set_single_value(common.SETTINGS, "human_agent_replies", on)
-		frappe.clear_cache(doctype=common.SETTINGS)
+		settings = frappe.get_single(common.SETTINGS)
+		settings.set("human_agent_replies", on)
+		settings.save(ignore_permissions=True)
+
+	def started(self, minutes_ago: int = 5) -> MetaConversation:
+		conversation = self.start_conversation(minutes_ago)
+		assert conversation is not None
+		return conversation
+
+	def last_body(self) -> Mapping[str, Any]:
+		body = self.graph.calls[-1][3]
+		assert body is not None
+		return body
 
 	def test_human_agent_reply_after_24_hours_is_tagged(self) -> None:
-		conversation = self.start_conversation(minutes_ago=3 * 24 * 60)
+		conversation = self.started(minutes_ago=3 * 24 * 60)
 		self.human_agent_replies(1)
 		self.addCleanup(self.human_agent_replies, 0)
-		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
+		(thread,) = outbound.get_threads("CRM Lead", str(conversation.reference_name))
 		self.assertTrue(thread["can_reply"])
 		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_human"}))
-		outbound.send_message(conversation.name, "Sorry for the wait")
+		outbound.send_message(str(conversation.name), "Sorry for the wait")
 		self.assertEqual(
-			self.graph.calls[-1][3],
+			self.last_body(),
 			{
 				"recipient": {"id": self.psid},
 				"messaging_type": "MESSAGE_TAG",
@@ -546,26 +557,27 @@ class TestMetaMessaging(IntegrationTestCase):
 				"tag": "HUMAN_AGENT",
 			},
 		)
-		self.assertEqual(self.messages(conversation.name)[-1].meta_message_id, "m_human")
+		self.assertEqual(self.messages(str(conversation.name))[-1]["meta_message_id"], "m_human")
 
 	def test_human_agent_reply_inside_24_hours_is_a_standard_one(self) -> None:
-		conversation = self.start_conversation()
+		conversation = self.started()
 		self.human_agent_replies(1)
 		self.addCleanup(self.human_agent_replies, 0)
 		self.graph.answers.append(Response(200, {"recipient_id": self.psid, "message_id": "m_standard"}))
-		outbound.send_message(conversation.name, "Quick one")
-		self.assertEqual(self.graph.calls[-1][3]["messaging_type"], "RESPONSE")
-		self.assertNotIn("tag", self.graph.calls[-1][3])
+		outbound.send_message(str(conversation.name), "Quick one")
+		body = self.last_body()
+		self.assertEqual(body["messaging_type"], "RESPONSE")
+		self.assertNotIn("tag", body)
 
 	def test_human_agent_reply_refused_after_7_days_without_calling_meta(self) -> None:
-		conversation = self.start_conversation(minutes_ago=7 * 24 * 60 + 1)
+		conversation = self.started(minutes_ago=7 * 24 * 60 + 1)
 		self.human_agent_replies(1)
 		self.addCleanup(self.human_agent_replies, 0)
-		(thread,) = outbound.get_threads("CRM Lead", conversation.reference_name)
+		(thread,) = outbound.get_threads("CRM Lead", str(conversation.reference_name))
 		self.assertFalse(thread["can_reply"])
 		self.assertIn("7-day human agent reply window is closed", thread["html"])
 		with self.assertRaisesRegex(frappe.ValidationError, "7-day human agent reply window"):
-			outbound.send_message(conversation.name, "far too late")
+			outbound.send_message(str(conversation.name), "far too late")
 		self.assertEqual([c for c in self.graph.calls if c[0] == "POST"], [])
 
 	def test_meta_refusal_surfaces_and_records_nothing(self) -> None:
@@ -1013,7 +1025,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	def link_instagram(self) -> str:
 		account = new_id()
-		self.channel.instagram_account_id = account
+		self.channel.set("instagram_account_id", account)
 		self.channel.save(ignore_permissions=True)
 		return account
 
@@ -1031,6 +1043,19 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"mid": mid, "text": text},
 		}
 
+	def instagram_read(self, account: str, igsid: str, mid: str) -> dict[str, Any]:
+		return {
+			"sender": {"id": igsid},
+			"recipient": {"id": account},
+			"timestamp": ms(now_datetime()) + 1000,
+			"read": {"mid": mid},
+		}
+
+	def require(self, psid: str) -> MetaConversation:
+		conversation = self.conversation(psid)
+		assert conversation is not None
+		return conversation
+
 	def test_instagram_dm_lands_on_the_pages_channel_as_an_instagram_lead(self) -> None:
 		account = self.link_instagram()
 		igsid = new_id()
@@ -1038,14 +1063,14 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assert_processed(
 			self.deliver(self.instagram_payload(account, self.instagram_event(account, igsid, "Price?", "ig_1")))
 		)
-		method, url, params, _body = self.graph.calls[-1]
-		self.assertEqual((method, params["fields"]), ("GET", "name,username"))
-		conversation = self.conversation(igsid)
+		self.assertEqual(self.graph.calls[-1][2]["fields"], "name,username")
+		conversation = self.require(igsid)
 		self.assertEqual((conversation.platform, conversation.participant_name), ("Instagram", "Grace Hopper"))
-		lead = frappe.get_doc(common.LEAD, conversation.reference_name)
-		self.assertEqual(lead.source, common.INSTAGRAM_LEAD_SOURCE)
-		(message,) = self.messages(conversation.name)
-		self.assertEqual(frappe.db.get_value(common.COMMUNICATION, message.name, "subject"), "Instagram: Grace Hopper")
+		lead = str(conversation.reference_name)
+		self.assertEqual(frappe.db.get_value(common.LEAD, lead, "source"), common.INSTAGRAM_LEAD_SOURCE)
+		(message,) = self.messages(str(conversation.name))
+		subject = frappe.db.get_value(common.COMMUNICATION, message["name"], "subject")
+		self.assertEqual(subject, "Instagram: Grace Hopper")
 		with patch.object(inbound, "lead_has_field", return_value=True):
 			conversation.referral_ref = "story-link"
 			origin = inbound.lead_origin(conversation)
@@ -1056,39 +1081,37 @@ class TestMetaMessaging(IntegrationTestCase):
 
 		# A reply goes out through the Page, to the Instagram-scoped ID.
 		self.graph.answers.append(Response(200, {"recipient_id": igsid, "message_id": "ig_reply"}))
-		outbound.send_message(conversation.name, "It's $40")
-		method, url, params, body = self.graph.calls[-1]
-		self.assertEqual(url, f"https://graph.facebook.com/v27.0/{self.page_id}/messages")
-		self.assertEqual(body["recipient"], {"id": igsid})
+		outbound.send_message(str(conversation.name), "It's $40")
+		self.assertEqual(self.graph.calls[-1][1], f"https://graph.facebook.com/v27.0/{self.page_id}/messages")
+		self.assertEqual(self.last_body()["recipient"], {"id": igsid})
 
 		# Instagram's read receipt names the message read: it and everything sent before it are read.
-		read = {
-			"sender": {"id": igsid},
-			"recipient": {"id": account},
-			"timestamp": ms(now_datetime()) + 1000,
-			"read": {"mid": "ig_reply"},
-		}
-		self.assert_processed(self.deliver(self.instagram_payload(account, read)))
-		sent = self.messages(conversation.name)[-1]
-		self.assertEqual((sent.read_by_recipient, sent.delivery_status), (1, "Read"))
-		unknown = dict(read, read={"mid": "ig_never_sent"})
-		self.assert_processed(self.deliver(self.instagram_payload(account, unknown)))
+		self.assert_processed(
+			self.deliver(self.instagram_payload(account, self.instagram_read(account, igsid, "ig_reply")))
+		)
+		sent = self.messages(str(conversation.name))[-1]
+		self.assertEqual((sent["read_by_recipient"], sent["delivery_status"]), (1, "Read"))
+		self.assert_processed(
+			self.deliver(self.instagram_payload(account, self.instagram_read(account, igsid, "ig_never_sent")))
+		)
 
-		payload = json.dumps(self.instagram_payload(account, read))
+		payload = json.dumps(self.instagram_payload(account, self.instagram_read(account, igsid, "ig_reply")))
 		stored = frappe.get_doc({"doctype": common.WEBHOOK_EVENT, "payload": payload}).insert(ignore_permissions=True)
-		self.assertIn("Test Page (Messenger, Instagram)", stored.title)
+		title = frappe.db.get_value(common.WEBHOOK_EVENT, str(stored.name), "title")
+		self.assertIn("Test Page (Messenger, Instagram)", str(title))
 
 	def test_instagram_names_from_username_or_the_ids_tail(self) -> None:
 		account = self.link_instagram()
 		by_username, unnamed = new_id(), new_id()
 		self.graph.answers.append(Response(200, {"username": "nwoutdoor", "id": by_username}))
 		self.deliver(self.instagram_payload(account, self.instagram_event(account, by_username, "hi", "ig_2")))
-		self.assertEqual(self.conversation(by_username).participant_name, "@nwoutdoor")
+		self.assertEqual(self.require(by_username).participant_name, "@nwoutdoor")
 		self.graph.answers.append(Response(200, {}))
 		self.deliver(self.instagram_payload(account, self.instagram_event(account, unnamed, "hi", "ig_3")))
-		conversation = self.conversation(unnamed)
+		conversation = self.require(unnamed)
 		self.assertEqual(conversation.participant_name, f"Instagram contact {unnamed[-4:]}")
-		self.assertEqual(frappe.get_doc(common.LEAD, conversation.reference_name).first_name, "Instagram")
+		lead = str(conversation.reference_name)
+		self.assertEqual(frappe.db.get_value(common.LEAD, lead, "first_name"), "Instagram")
 
 	def test_instagram_referral_and_unknown_account(self) -> None:
 		account = self.link_instagram()
@@ -1101,11 +1124,11 @@ class TestMetaMessaging(IntegrationTestCase):
 			"referral": {"ref": "ig-bio", "source": "SHORTLINK", "type": "OPEN_THREAD"},
 		}
 		self.assert_processed(self.deliver(self.instagram_payload(account, referral)))
-		conversation = self.conversation(igsid)
+		conversation = self.require(igsid)
 		self.assertEqual((conversation.platform, conversation.referral_ref), ("Instagram", "ig-bio"))
 		stranger = self.deliver(self.instagram_payload("42", self.instagram_event("42", new_id(), "hi", "ig_4")))
 		error = frappe.db.get_value(common.WEBHOOK_EVENT, stranger, "error")
-		self.assertIn("No enabled Meta Channel for Page or Instagram account 42", error)
+		self.assertIn("No enabled Meta Channel for Page or Instagram account 42", str(error))
 
 	def test_lead_source_for_instagram_is_instagram(self) -> None:
 		self.assertEqual(inbound.lead_source(None, common.INSTAGRAM), common.INSTAGRAM_LEAD_SOURCE)
