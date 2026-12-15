@@ -46,6 +46,9 @@ from frappe.utils.data import as_unicode as as_unicode, bold as bold, cint as ci
 from frappe.utils.local import Local as Local, LocalProxy as LocalProxy, release_local as release_local
 from frappe.utils.translations import N_ as N_, _ as _, _lt as _lt, set_user_lang as set_user_lang
 from .exceptions import *
+# frappe._dict is Frappe's public API despite its underscore (as are _ and _lt above). basedpyright's
+# reportPrivateUsage flags any use of such a name from another module, re-export or not, so the reference's
+# pyproject turns that rule off (devtools README, pyproject settings).
 from .types import _dict as _dict
 from .utils.jinja import get_email_from_template as get_email_from_template, get_jenv as get_jenv, get_jloader as get_jloader, get_template as get_template, render_template as render_template
 __version__: str

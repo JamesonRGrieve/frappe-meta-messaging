@@ -40,6 +40,8 @@ stubPath = "tools/types/python"
 exclude = ["tools/types/python"]
 reportMissingTypeStubs = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
+# Frappe's public API is full of underscore names (frappe._dict, _), so private usage is not an error.
+reportPrivateUsage = false
 
 [tool.ruff]
 line-length = 120

@@ -321,6 +321,8 @@ declare const frappe: {
 	call<T>(options: FrappeCallOptions<T>): Promise<FrappeCallResult<T>>;
 	/** request.js: resolves with the result's message. */
 	xcall<T>(method: string, args?: FrappeArgs): Promise<T>;
+	/** assets.js: loads the files once (a bundle name or asset paths); the callback runs when all are loaded. */
+	require(files: string | readonly string[], callback?: () => void): Promise<void>;
 	datetime: {
 		str_to_user(value: string): string;
 		get_today(): string;
