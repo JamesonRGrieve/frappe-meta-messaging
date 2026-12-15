@@ -14,8 +14,13 @@ TITLE_CHARS = 140
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-def page_label(page_id: str) -> str:
-	return frappe.db.get_value(CHANNEL, {"page_id": page_id}, "title") or page_id
+def page_label(account_id: str) -> str:
+	"""The channel an entry's ID names (a Page ID, or an Instagram account ID), else the ID itself."""
+	return (
+		frappe.db.get_value(CHANNEL, {"page_id": account_id}, "title")
+		or frappe.db.get_value(CHANNEL, {"instagram_account_id": account_id}, "title")
+		or account_id
+	)
 
 
 def event_title(payload: str | None, received: datetime) -> str:

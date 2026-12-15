@@ -8,6 +8,7 @@
  "field_order": [
   "participant_name",
   "channel",
+  "platform",
   "participant_id",
   "column_break_a",
   "reference_doctype",
@@ -40,7 +41,19 @@
    "reqd": 1
   },
   {
-   "description": "The person's Page-scoped ID (PSID).",
+   "default": "Messenger",
+   "description": "Where the person writes from: Messenger (to the Page) or Instagram (to its linked account).",
+   "fieldname": "platform",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Platform",
+   "options": "Messenger\nInstagram",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "The person's Page-scoped ID (PSID), or on Instagram their Instagram-scoped ID (IGSID).",
    "fieldname": "participant_id",
    "fieldtype": "Data",
    "label": "Participant ID",
@@ -130,7 +143,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-10 21:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Conversation",

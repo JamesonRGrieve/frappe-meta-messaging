@@ -1009,5 +1009,108 @@ class TestMetaMessaging(IntegrationTestCase):
 			conversation.save()
 
 
+	# ------------------------------------------------------------ Instagram
+
+	def link_instagram(self) -> str:
+		account = new_id()
+		self.channel.instagram_account_id = account
+		self.channel.save(ignore_permissions=True)
+		return account
+
+	def instagram_payload(self, account: str, *events: dict[str, Any]) -> dict[str, Any]:
+		return {
+			"object": "instagram",
+			"entry": [{"id": account, "time": ms(now_datetime()), "messaging": list(events)}],
+		}
+
+	def instagram_event(self, account: str, igsid: str, text: str, mid: str) -> dict[str, Any]:
+		return {
+			"sender": {"id": igsid},
+			"recipient": {"id": account},
+			"timestamp": ms(now_datetime()),
+			"message": {"mid": mid, "text": text},
+		}
+
+	def test_instagram_dm_lands_on_the_pages_channel_as_an_instagram_lead(self) -> None:
+		account = self.link_instagram()
+		igsid = new_id()
+		self.graph.answers.append(Response(200, {"name": "Grace Hopper", "username": "amazinggrace", "id": igsid}))
+		self.assert_processed(
+			self.deliver(self.instagram_payload(account, self.instagram_event(account, igsid, "Price?", "ig_1")))
+		)
+		method, url, params, _body = self.graph.calls[-1]
+		self.assertEqual((method, params["fields"]), ("GET", "name,username"))
+		conversation = self.conversation(igsid)
+		self.assertEqual((conversation.platform, conversation.participant_name), ("Instagram", "Grace Hopper"))
+		lead = frappe.get_doc(common.LEAD, conversation.reference_name)
+		self.assertEqual(lead.source, common.INSTAGRAM_LEAD_SOURCE)
+		(message,) = self.messages(conversation.name)
+		self.assertEqual(frappe.db.get_value(common.COMMUNICATION, message.name, "subject"), "Instagram: Grace Hopper")
+		with patch.object(inbound, "lead_has_field", return_value=True):
+			conversation.referral_ref = "story-link"
+			origin = inbound.lead_origin(conversation)
+		self.assertEqual(
+			(origin["cmc_form"], origin["cmc_utm_source"], origin["cmc_utm_medium"]),
+			("Instagram: Test Page", "instagram", "instagram"),
+		)
+
+		# A reply goes out through the Page, to the Instagram-scoped ID.
+		self.graph.answers.append(Response(200, {"recipient_id": igsid, "message_id": "ig_reply"}))
+		outbound.send_message(conversation.name, "It's $40")
+		method, url, params, body = self.graph.calls[-1]
+		self.assertEqual(url, f"https://graph.facebook.com/v27.0/{self.page_id}/messages")
+		self.assertEqual(body["recipient"], {"id": igsid})
+
+		# Instagram's read receipt names the message read: it and everything sent before it are read.
+		read = {
+			"sender": {"id": igsid},
+			"recipient": {"id": account},
+			"timestamp": ms(now_datetime()) + 1000,
+			"read": {"mid": "ig_reply"},
+		}
+		self.assert_processed(self.deliver(self.instagram_payload(account, read)))
+		sent = self.messages(conversation.name)[-1]
+		self.assertEqual((sent.read_by_recipient, sent.delivery_status), (1, "Read"))
+		unknown = dict(read, read={"mid": "ig_never_sent"})
+		self.assert_processed(self.deliver(self.instagram_payload(account, unknown)))
+
+		payload = json.dumps(self.instagram_payload(account, read))
+		stored = frappe.get_doc({"doctype": common.WEBHOOK_EVENT, "payload": payload}).insert(ignore_permissions=True)
+		self.assertIn("Test Page (Messenger, Instagram)", stored.title)
+
+	def test_instagram_names_from_username_or_the_ids_tail(self) -> None:
+		account = self.link_instagram()
+		by_username, unnamed = new_id(), new_id()
+		self.graph.answers.append(Response(200, {"username": "nwoutdoor", "id": by_username}))
+		self.deliver(self.instagram_payload(account, self.instagram_event(account, by_username, "hi", "ig_2")))
+		self.assertEqual(self.conversation(by_username).participant_name, "@nwoutdoor")
+		self.graph.answers.append(Response(200, {}))
+		self.deliver(self.instagram_payload(account, self.instagram_event(account, unnamed, "hi", "ig_3")))
+		conversation = self.conversation(unnamed)
+		self.assertEqual(conversation.participant_name, f"Instagram contact {unnamed[-4:]}")
+		self.assertEqual(frappe.get_doc(common.LEAD, conversation.reference_name).first_name, "Instagram")
+
+	def test_instagram_referral_and_unknown_account(self) -> None:
+		account = self.link_instagram()
+		igsid = new_id()
+		self.graph.answers.append(Response(200, {"name": "Ada", "id": igsid}))
+		referral = {
+			"sender": {"id": igsid},
+			"recipient": {"id": account},
+			"timestamp": ms(now_datetime()),
+			"referral": {"ref": "ig-bio", "source": "SHORTLINK", "type": "OPEN_THREAD"},
+		}
+		self.assert_processed(self.deliver(self.instagram_payload(account, referral)))
+		conversation = self.conversation(igsid)
+		self.assertEqual((conversation.platform, conversation.referral_ref), ("Instagram", "ig-bio"))
+		stranger = self.deliver(self.instagram_payload("42", self.instagram_event("42", new_id(), "hi", "ig_4")))
+		error = frappe.db.get_value(common.WEBHOOK_EVENT, stranger, "error")
+		self.assertIn("No enabled Meta Channel for Page or Instagram account 42", error)
+
+	def test_lead_source_for_instagram_is_instagram(self) -> None:
+		self.assertEqual(inbound.lead_source(None, common.INSTAGRAM), common.INSTAGRAM_LEAD_SOURCE)
+		self.assertEqual(inbound.lead_source("Referral", common.INSTAGRAM), "Referral")
+
+
 class TestMetaConversationSchema(schema.SchemaCase):
 	DOCTYPE = "Meta Conversation"

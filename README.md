@@ -1,7 +1,8 @@
 # frappe-meta-messaging
 
-Facebook Messenger conversations in [Frappe CRM](https://github.com/frappe/crm). When someone messages your
-Facebook Page, the conversation lands on a CRM lead, and your team reads and answers it from the lead or deal.
+Facebook Messenger and Instagram Direct conversations in [Frappe CRM](https://github.com/frappe/crm). When someone
+messages your Facebook Page, or the Instagram professional account linked to it, the conversation lands on a CRM
+lead, and your team reads and answers it from the lead or deal.
 
 - **Inbound:** a message from someone new creates a conversation and a CRM Lead (source *Facebook Messenger*,
   named from their Messenger profile when Meta allows it). Each message is a Chat Communication on the lead, so it
@@ -23,7 +24,13 @@ background. A message is never recorded twice, however often Meta delivers it. A
 every 5 minutes, up to 5 times, then kept as Failed with its error. Once the cause is fixed (say, a disabled
 channel), a System Manager can press **Retry** on the Failed event.
 
-Instagram and WhatsApp are planned as further channels on the same model.
+- **Instagram:** give the Page's Meta Channel its linked **Instagram Account ID**. Instagram DMs to that account
+  then become conversations on the same channel (platform *Instagram*): leads get the source *Instagram*, names
+  come from the Instagram profile (else `@username`), replies go out through the Page with the same 24-hour and
+  Human Agent windows, and Instagram's read receipts mark replies Read. The CRM button is still labelled
+  **Messenger**.
+
+WhatsApp is planned as a further channel on the same model.
 
 > **Status:** not yet run against a live Meta app. The Frappe-backed tests run against Meta's documented request
 > and response shapes.
@@ -49,7 +56,11 @@ Requires Frappe CRM (v16).
 4. **Webhook.** In the Meta app's Messenger settings, set the callback URL to
    `https://<site>/api/method/meta_messaging.webhook.receive` with the same verify token. Subscribe the Page to
    `messages`, `message_echoes` and `message_reads`.
-5. **Names (optional).** Lead names come from the Messenger profile only with Meta's *Business Asset User Profile
+5. **Instagram (optional).** Link the Instagram professional account to the Page, give the Page token
+   `instagram_basic` and `instagram_manage_messages`, enter the account's ID on the Meta Channel, and in the Meta
+   app's Instagram webhook use the same callback URL and verify token, subscribed to `messages` and
+   `messaging_seen`.
+6. **Names (optional).** Lead names come from the Messenger profile only with Meta's *Business Asset User Profile
    Access*. Without it, leads are named `Messenger <id>` until someone renames them.
 
 While the Meta app is in Development mode, only people with a role on the app can message the Page through it,

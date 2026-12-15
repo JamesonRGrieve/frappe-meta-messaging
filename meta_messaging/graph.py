@@ -8,7 +8,10 @@
   Success: ``{"recipient_id": ..., "message_id": ...}``. Failure: an ``error`` object with ``code``,
   ``error_subcode`` and ``message``.
 - User Profile: ``GET /<PSID>?fields=first_name,last_name`` with the Page token. Needs Meta's Business
-  Asset User Profile Access; an empty object means the profile isn't available.
+  Asset User Profile Access; an empty object means the profile isn't available. An Instagram user's
+  profile is ``GET /<IGSID>?fields=name,username`` (Instagram Messaging → User Profile API).
+- Instagram messages are sent like Messenger's, through the linked Page: ``POST /<PAGE_ID>/messages``
+  with the Instagram-scoped ID as ``recipient.id`` and the Page token.
 
 The access token travels only as a query parameter and never appears in an error or log line made
 here: transport failures are reported without the URL."""
@@ -28,6 +31,7 @@ DOWNLOAD_CHUNK_BYTES = 64 * 1024
 RESPONSE_MESSAGING_TYPE = "RESPONSE"
 TAGGED_MESSAGING_TYPE = "MESSAGE_TAG"
 PROFILE_FIELDS = ("first_name", "last_name")
+INSTAGRAM_PROFILE_FIELDS = ("name", "username")
 SENDABLE_ATTACHMENT_TYPES = frozenset({"image", "audio", "video", "file"})
 
 
@@ -184,12 +188,12 @@ class GraphClient:
 			page_id, token, psid, {"attachment": {"type": kind, "payload": {"url": url, "is_reusable": True}}}
 		)
 
-	def user_profile(self, psid: str, token: str) -> dict[str, str]:
+	def user_profile(self, psid: str, token: str, fields: tuple[str, ...] = PROFILE_FIELDS) -> dict[str, str]:
 		"""The person's name fields, or an empty dict when Meta withholds them."""
-		result = self._call("GET", psid, token, params={"fields": ",".join(PROFILE_FIELDS)})
+		result = self._call("GET", psid, token, params={"fields": ",".join(fields)})
 		if not isinstance(result, dict):
 			return {}
-		return {key: str(result[key]) for key in PROFILE_FIELDS if result.get(key)}
+		return {key: str(result[key]) for key in fields if result.get(key)}
 
 	def download(self, url: str, max_bytes: int) -> Download:
 		return self.downloader(url, max_bytes, DOWNLOAD_TIMEOUT_S)

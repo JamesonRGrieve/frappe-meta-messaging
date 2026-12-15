@@ -2,7 +2,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from meta_messaging.common import COMMUNICATION, unknown_name
+from meta_messaging.common import COMMUNICATION, MESSENGER, unknown_name
 
 
 class MetaConversation(Document):
@@ -20,6 +20,7 @@ class MetaConversation(Document):
 		last_message_preview: DF.SmallText | None
 		participant_id: DF.Data
 		participant_name: DF.Data | None
+		platform: DF.Literal["Messenger", "Instagram"]
 		reference_doctype: DF.Literal["", "CRM Lead", "CRM Deal"]
 		reference_name: DF.DynamicLink | None
 		referral_ad_id: DF.Data | None
@@ -31,7 +32,7 @@ class MetaConversation(Document):
 	def validate(self) -> None:
 		# The list, the form and every link show this as the title: never the random name or the bare PSID.
 		if not self.participant_name:
-			self.participant_name = unknown_name(self.participant_id)
+			self.participant_name = unknown_name(self.participant_id, self.platform or MESSENGER)
 		if bool(self.reference_doctype) != bool(self.reference_name):
 			frappe.throw(_("Choose both a lead or deal type and the record"))
 		# A person relinking needs write on the target; the webhook job links new leads itself.

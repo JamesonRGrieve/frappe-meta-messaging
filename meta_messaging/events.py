@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Messenger webhook payloads → typed events (pure, no Frappe).
+"""Messenger and Instagram webhook payloads → typed events (pure, no Frappe).
 
 Envelope (Meta, Messenger Platform → Webhooks): ``{"object": "page", "entry": [{"id": <Page ID>,
-"time": <ms>, "messaging": [<event>]}]}``. Each event has ``sender.id``, ``recipient.id`` and
+"time": <ms>, "messaging": [<event>]}]}``. Instagram Messaging uses the same envelope and event shapes
+with ``"object": "instagram"`` and the Instagram professional account's ID as ``entry.id`` (the person's
+``sender.id`` is then an Instagram-scoped ID). Each event has ``sender.id``, ``recipient.id`` and
 ``timestamp`` plus one of:
 
 - ``message``: a person wrote to the Page (``sender`` = PSID, ``recipient`` = Page). ``mid``, ``text``,
@@ -11,7 +13,8 @@ Envelope (Meta, Messenger Platform → Webhooks): ``{"object": "page", "entry": 
 - ``message`` with ``is_echo: true``: the Page sent a message, from this app or from Meta's own inbox.
   Sender and recipient are reversed (``sender`` = Page, ``recipient`` = PSID).
 - ``delivery``: ``mids[]`` (may be absent) and ``watermark``: everything sent before it was delivered.
-- ``read``: ``watermark``: everything sent at or before it was read.
+- ``read``: ``watermark``: everything sent at or before it was read. Instagram's read event
+  (``messaging_seen``) carries the ``mid`` of the message read instead.
 - ``referral`` (an existing thread opened from an m.me link or an ad), or ``postback.referral`` (a Get
   Started tap on a new thread from one): where the conversation started (``source`` ADS or SHORTLINK,
   ``ref``, ``ad_id``). Both come back as ``ReferralEvent``; one whose sender has no PSID (``user_ref``,
@@ -27,6 +30,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 MESSENGER_OBJECT = "page"
+INSTAGRAM_OBJECT = "instagram"
+OBJECTS = (MESSENGER_OBJECT, INSTAGRAM_OBJECT)
 KNOWN_EVENT_KEYS = ("message", "delivery", "read")
 ENVELOPE_KEYS = ("sender", "recipient", "timestamp")
 BATCH_KEYS = ("messaging", "standby")
@@ -82,10 +87,13 @@ class DeliveryEvent:
 
 @dataclass(frozen=True)
 class ReadEvent:
+	"""Messenger reads up to ``watermark_ms``; Instagram reads one message, ``mid``, and those before it."""
+
 	page_id: str
 	psid: str
 	timestamp_ms: int
-	watermark_ms: int
+	watermark_ms: int | None = None
+	mid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +218,10 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 		)
 	if "read" in event:
 		read = event["read"]
+		if isinstance(read, dict) and "watermark" not in read and "mid" in read:
+			return ReadEvent(
+				page_id=page_id, psid=_id(event, "sender", where), timestamp_ms=timestamp, mid=str(read["mid"])
+			)
 		return ReadEvent(
 			page_id=page_id,
 			psid=_id(event, "sender", where),
@@ -232,9 +244,9 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 
 
 def parse_payload(payload: Any) -> list[Event]:
-	"""Every event in a Messenger webhook payload, oldest first."""
-	if _require(payload, "object", "payload") != MESSENGER_OBJECT:
-		raise PayloadError(f"payload.object: {payload['object']!r} is not {MESSENGER_OBJECT!r}")
+	"""Every event in a Messenger or Instagram webhook payload, oldest first."""
+	if _require(payload, "object", "payload") not in OBJECTS:
+		raise PayloadError(f"payload.object: {payload['object']!r} is not one of {OBJECTS!r}")
 	entries = _require(payload, "entry", "payload")
 	if not isinstance(entries, list):
 		raise PayloadError("payload.entry: not a list")

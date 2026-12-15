@@ -30,7 +30,7 @@
    "label": "Enabled"
   },
   {
-   "description": "Paste this into the Meta app's Messenger webhook as the Callback URL, and subscribe the Page to messages, message_echoes, message_deliveries and message_reads.",
+   "description": "Paste this into the Meta app's Messenger webhook as the Callback URL, and subscribe the Page to messages, message_echoes, message_deliveries and message_reads. For Instagram DMs, use it too as the Instagram webhook's Callback URL, subscribed to messages and messaging_seen.",
    "fieldname": "webhook_url",
    "fieldtype": "Data",
    "is_virtual": 1,

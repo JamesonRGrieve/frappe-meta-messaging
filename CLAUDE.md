@@ -1,8 +1,9 @@
 # frappe-meta-messaging — Agent Operating Guide
 
 AGPL-3.0-or-later Frappe v16 app (Python 3.14) on top of Frappe CRM (`crm`): Facebook Messenger conversations on
-CRM leads and deals. No fork of Frappe or CRM: a webhook endpoint, document events from CRM's own hooks, two CRM
-Form Scripts and a scheduler job. Instagram and WhatsApp are planned as further channels (`Meta Channel.platform`).
+CRM leads and deals, and Instagram DMs to the Instagram account linked to a Page. No fork of Frappe or CRM: a
+webhook endpoint, document events from CRM's own hooks, two CRM Form Scripts and a scheduler job. WhatsApp is
+planned as a further channel (`Meta Channel.platform`).
 
 **Nothing has run against a live Meta app yet.** Never claim a live test. Say so in any doc or report until a
 test Page round trip (message in, lead created, reply out, echo, read receipt) has passed.
@@ -25,6 +26,12 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   Source: Settings → Lead Source ("Facebook Messenger" by default, created if missing), written only over an empty
   or generic stamp ("Web Form", "Website"), never over a specific one such as "Referral" (the capturers'
   precedence rule, Frappe Development Manager 2026-12-10). This work is in the post-r3 batch; 5135391 is the r3 pin.
+- **Instagram** (FDM GO 2026-12-15): a channel's optional `instagram_account_id` (unique, numeric) receives
+  `"object": "instagram"` webhooks; `inbound.channel_for` returns (channel, platform) from either ID. The
+  conversation's `platform` is Instagram; the profile is `name,username`; the lead source is "Instagram"
+  (`common.INSTAGRAM_LEAD_SOURCE`, made on first use); form "Instagram: <Page>", campaign source and medium
+  "instagram"; read receipts name a `mid` (`ReadEvent.mid`) instead of a watermark. Sends go through the Page
+  (`POST /<PAGE_ID>/messages`, recipient the IGSID) with the same windows.
 - **Meta Conversation**: one per (channel, PSID), unique from `on_doctype_update`. Linked to a CRM Lead or Deal;
   `last_inbound_at` drives the reply window (`window.send_mode`): 24 hours, or 7 days with Settings → Human Agent
   Replies on, past 24 hours sent as `"messaging_type": "MESSAGE_TAG", "tag": "HUMAN_AGENT"` (Meta grants the

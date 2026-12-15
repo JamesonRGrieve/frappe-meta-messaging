@@ -2,7 +2,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from meta_messaging.common import ID_TAIL_CHARS, UNNAMED_PAGE
+from meta_messaging.common import ID_TAIL_CHARS, INSTAGRAM, UNNAMED_PAGE
 
 # Data, not Link: these doctypes are crm_multi_company's, and a site without it must still install this app.
 CRM_LINKS = {"business": "CRM Business", "lead_type": "CRM Lead Type"}
@@ -21,6 +21,7 @@ class MetaChannel(Document):
 		business: DF.Data | None
 		enabled: DF.Check
 		facebook_page: DF.Link | None
+		instagram_account_id: DF.Data | None
 		lead_owner: DF.Link | None
 		lead_type: DF.Data | None
 		page_id: DF.Data
@@ -52,7 +53,11 @@ class MetaChannel(Document):
 				self.page_name = frappe.db.get_value("Facebook Page", self.facebook_page, "page_name")
 		if self.page_id and not self.page_id.isdigit():
 			frappe.throw(_("Page ID must be the Page's numeric ID"))
-		# The list, the form and every link show this as the title, e.g. "Northwind Outdoor (Messenger)".
+		if self.instagram_account_id and not self.instagram_account_id.isdigit():
+			frappe.throw(_("Instagram Account ID must be the account's numeric ID"))
+		# The list, the form and every link show this as the title, e.g. "Northwind Outdoor (Messenger)", or
+		# "Northwind Outdoor (Messenger, Instagram)" with an Instagram account linked.
 		page = self.page_name or UNNAMED_PAGE.format(self.page_id[-ID_TAIL_CHARS:])
-		self.title = f"{page} ({_(self.platform)})"
+		platforms = [_(self.platform)] + ([_(INSTAGRAM)] if self.instagram_account_id else [])
+		self.title = f"{page} ({', '.join(platforms)})"
 		self.check_crm_links()

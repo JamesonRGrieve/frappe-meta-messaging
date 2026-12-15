@@ -33,6 +33,13 @@ class TestMetaChannel(IntegrationTestCase):
 		self.assertEqual(unnamed.title, f"Page {unnamed.page_id[-4:]} (Messenger)")
 		self.assertFalse(unnamed.page_name)
 
+	def test_instagram_account_shows_in_the_title_and_must_be_numeric(self) -> None:
+		channel = self.make_channel(page_name="Northwind Outdoor", instagram_account_id=base.new_id())
+		self.assertEqual(channel.title, "Northwind Outdoor (Messenger, Instagram)")
+		channel.instagram_account_id = "northwind.outdoor"
+		with self.assertRaisesRegex(frappe.ValidationError, "account's numeric ID"):
+			channel.validate()
+
 	def test_channel_without_a_token_is_refused(self) -> None:
 		channel = self.make_channel()
 		frappe.db.set_value(common.CHANNEL, channel.name, "access_token", None)

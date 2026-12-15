@@ -131,6 +131,36 @@ def test_read() -> None:
 	assert event == ReadEvent(PAGE, PSID, 1458668856463, 1458668856253)
 
 
+def test_instagram_message_and_read_by_mid() -> None:
+	payload = {
+		"object": "instagram",
+		"entry": [
+			{
+				"id": "17841400000000000",
+				"time": 1,
+				"messaging": [
+					{
+						"sender": {"id": "IGSID1"},
+						"recipient": {"id": "17841400000000000"},
+						"timestamp": 1,
+						"message": {"mid": "ig_m1", "text": "hi from the gram"},
+					},
+					{
+						"sender": {"id": "IGSID1"},
+						"recipient": {"id": "17841400000000000"},
+						"timestamp": 2,
+						"read": {"mid": "ig_m0"},
+					},
+				],
+			}
+		],
+	}
+	message, read = parse_payload(payload)
+	assert isinstance(message, MessageEvent)
+	assert (message.page_id, message.psid, message.text) == ("17841400000000000", "IGSID1", "hi from the gram")
+	assert read == ReadEvent(page_id="17841400000000000", psid="IGSID1", timestamp_ms=2, mid="ig_m0")
+
+
 def test_other_events_are_unhandled_not_dropped() -> None:
 	(event,) = parse_payload(
 		envelope(
@@ -236,7 +266,7 @@ def test_events_sorted_oldest_first_across_entries() -> None:
 @pytest.mark.parametrize(
 	("payload", "message"),
 	[
-		({"object": "instagram", "entry": []}, "payload.object"),
+		({"object": "whatsapp_business_account", "entry": []}, "payload.object"),
 		({"entry": []}, "missing 'object'"),
 		({"object": "page"}, "missing 'entry'"),
 		({"object": "page", "entry": [{"messaging": []}]}, "entry[0]: missing 'id'"),
@@ -253,6 +283,8 @@ def test_events_sorted_oldest_first_across_entries() -> None:
 		),
 		(envelope({"sender": {"id": PSID}, "timestamp": True, "read": {"watermark": 1}}), "timestamp: not a number"),
 		(envelope({"sender": {"id": ""}, "timestamp": 1, "read": {"watermark": 1}}), "sender.id: not an id"),
+		(envelope({"sender": {"id": PSID}, "timestamp": 1, "read": {}}), "missing 'watermark'"),
+		(envelope({"sender": {"id": ""}, "timestamp": 1, "read": {"mid": "m"}}), "sender.id: not an id"),
 		(
 			envelope({"sender": {"id": PSID}, "timestamp": 1, "message": {"mid": "m", "attachments": "x"}}),
 			"attachments: not a list",

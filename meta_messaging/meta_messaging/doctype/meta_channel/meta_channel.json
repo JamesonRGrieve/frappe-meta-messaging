@@ -12,6 +12,7 @@
   "facebook_page",
   "page_id",
   "page_name",
+  "instagram_account_id",
   "column_break_a",
   "access_token",
   "lead_owner",
@@ -63,6 +64,13 @@
    "label": "Page Name"
   },
   {
+   "description": "Optional: the numeric ID of the Instagram professional account linked to this Page. Instagram DMs to it then land here too, answered through the Page with its token (which needs instagram_manage_messages).",
+   "fieldname": "instagram_account_id",
+   "fieldtype": "Data",
+   "label": "Instagram Account ID",
+   "unique": 1
+  },
+  {
    "fieldname": "column_break_a",
    "fieldtype": "Column Break"
   },
@@ -94,7 +102,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-10 21:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Channel",

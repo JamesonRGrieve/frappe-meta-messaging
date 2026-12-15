@@ -18,18 +18,24 @@ DEAL = "CRM Deal"
 CHAT_MEDIUM = "Chat"
 NOTIFICATION_TYPE = "Messenger"
 LEAD_SOURCE = "Facebook Messenger"
+INSTAGRAM_LEAD_SOURCE = "Instagram"
+# Where a conversation happens (Meta Conversation.platform). One Meta Channel (a Page) carries both: Messenger
+# through its Page ID, Instagram through its linked Instagram account ID.
+MESSENGER = "Messenger"
+INSTAGRAM = "Instagram"
 SALES_ROLES = ("System Manager", "Sales Manager", "Sales User")
 REALTIME_EVENT = "meta_messaging_message"
 PREVIEW_CHARS = 140
 BYTES_PER_MB = 1024 * 1024
 # A person whose name Meta withholds, and a Page with no name entered, are shown by the end of their ID.
-UNKNOWN_NAME = "Messenger contact {0}"
+UNKNOWN_NAME = "{0} contact {1}"
 UNNAMED_PAGE = "Page {0}"
 ID_TAIL_CHARS = 4
 
 
-def unknown_name(psid: str) -> str:
-	return UNKNOWN_NAME.format(psid[-ID_TAIL_CHARS:])
+def unknown_name(psid: str, platform: str = MESSENGER) -> str:
+	"""For example "Messenger contact 3758" or "Instagram contact 0012"."""
+	return UNKNOWN_NAME.format(platform, psid[-ID_TAIL_CHARS:])
 
 
 # Tests swap the HTTP transport for a recorded one (see tests in the doctype folders).

@@ -106,6 +106,13 @@ def test_user_profile_fields_and_empty_profile() -> None:
 	assert params == {"fields": "first_name,last_name", "access_token": TOKEN}
 
 
+def test_instagram_profile_asks_for_name_and_username() -> None:
+	transport = Recorder(Response(200, {"name": "Grace Hopper", "username": "amazinggrace", "id": PSID}))
+	profile = GraphClient(transport=transport).user_profile(PSID, TOKEN, graph.INSTAGRAM_PROFILE_FIELDS)
+	assert profile == {"name": "Grace Hopper", "username": "amazinggrace"}
+	assert transport.calls[0][2] == {"fields": "name,username", "access_token": TOKEN}
+
+
 def test_download_goes_through_the_downloader() -> None:
 	seen: list[tuple[str, int]] = []
 
