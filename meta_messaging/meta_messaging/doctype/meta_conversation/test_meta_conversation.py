@@ -76,6 +76,19 @@ def new_id() -> str:
 	return str(secrets.randbelow(10**15) + 10**15)
 
 
+def make_sales_user(email: str, first_name: str) -> None:
+	"""A Sales User, unless the site already has the user."""
+	frappe.get_doc(
+		{
+			"doctype": "User",
+			"email": email,
+			"first_name": first_name,
+			"send_welcome_email": 0,
+			"roles": [{"role": "Sales User"}],
+		}
+	).insert(ignore_permissions=True, ignore_if_duplicate=True)
+
+
 def ms(at: datetime) -> int:
 	"""A naive system-timezone datetime (what Frappe stores) as Meta's epoch milliseconds."""
 	return int(at.replace(tzinfo=ZoneInfo(get_system_timezone())).timestamp() * 1000)
@@ -100,10 +113,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		)
 		settings.save(ignore_permissions=True)
 		for email, first_name in ((SALES_USER, "Meta Sales"), (LIMITED_USER, "Meta Limited")):
-			user = frappe.get_doc(
-				{"doctype": "User", "email": email, "first_name": first_name, "send_welcome_email": 0}
-			).insert(ignore_permissions=True, ignore_if_duplicate=True)
-			user.add_roles("Sales User")
+			make_sales_user(email, first_name)
 		cls.admin_address = frappe.db.get_value("User", "Administrator", "email")
 
 	def setUp(self) -> None:

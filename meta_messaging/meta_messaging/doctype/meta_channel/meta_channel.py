@@ -104,4 +104,4 @@ class MetaChannel(Document):
 	def sync_templates(self) -> int:
 		"""Form button: sync the approved templates now. System Manager only. Returns how many there are."""
 		frappe.only_for("System Manager")
-		return whatsapp.sync_templates(self.name)
+		return whatsapp.sync_templates(str(self.name))

@@ -204,7 +204,7 @@ def channel_for(account_id: str) -> tuple[str, str]:
 	Instagram Account ID Instagram's; a WhatsApp channel's Phone Number ID (its ``page_id``) WhatsApp's."""
 	found = frappe.db.get_value(CHANNEL, {"page_id": account_id, "enabled": 1}, ["name", "platform"], as_dict=True)
 	if found:
-		return str(found.name), WHATSAPP if found.platform == WHATSAPP else MESSENGER
+		return str(found.get("name")), WHATSAPP if found.get("platform") == WHATSAPP else MESSENGER
 	channel = frappe.db.get_value(CHANNEL, {"instagram_account_id": account_id, "enabled": 1}, "name")
 	if channel:
 		return str(channel), INSTAGRAM
@@ -461,19 +461,20 @@ def record_status(channel: str, event: StatusEvent) -> None:
 		["name", "meta_conversation"],
 		as_dict=True,
 	)
-	if not sent or frappe.db.get_value(CONVERSATION, sent.meta_conversation, "channel") != channel:
+	if not sent or frappe.db.get_value(CONVERSATION, str(sent.get("meta_conversation")), "channel") != channel:
 		return
+	name = str(sent.get("name"))
 	at = system_time(event.timestamp_ms)
 	if event.status == WHATSAPP_READ:
 		values = {"read_by_recipient": 1, "read_by_recipient_on": at, "delivery_status": "Read"}
-		frappe.db.set_value(COMMUNICATION, str(sent.name), values, update_modified=False)
+		frappe.db.set_value(COMMUNICATION, name, values, update_modified=False)
 	elif event.status == WHATSAPP_FAILED:
-		frappe.db.set_value(COMMUNICATION, str(sent.name), "delivery_status", "Error", update_modified=False)
+		frappe.db.set_value(COMMUNICATION, name, "delivery_status", "Error", update_modified=False)
 		frappe.log_error(
 			title="Meta Messaging: WhatsApp message not delivered",
 			message=event.error or "",
 			reference_doctype=COMMUNICATION,
-			reference_name=str(sent.name),
+			reference_name=name,
 		)
 	# "sent" and "delivered": nothing to change.
 

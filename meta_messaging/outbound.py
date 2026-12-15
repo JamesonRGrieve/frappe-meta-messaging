@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import frappe
 from frappe import _
-from frappe.utils import get_fullname, now_datetime
+from frappe.utils import get_datetime, get_fullname, now_datetime
 from meta_messaging import render, whatsapp
 from meta_messaging.common import (
 	CHANNEL,
@@ -41,6 +41,7 @@ from meta_messaging.templates import fill
 from meta_messaging.window import HUMAN_AGENT, send_mode, window_closes_at
 
 if TYPE_CHECKING:
+	from frappe.database.database import Row
 	from meta_messaging.meta_messaging.doctype.meta_conversation.meta_conversation import MetaConversation
 
 THREAD_MESSAGES = 50
@@ -114,8 +115,9 @@ def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, A
 		on_whatsapp = conversation.platform == WHATSAPP
 		# The Human Agent tag is Messenger's and Instagram's; WhatsApp has templates instead.
 		tagged = human_agent and not on_whatsapp
-		open_now = send_mode(conversation.last_inbound_at, now, tagged) is not None
-		closes = window_closes_at(conversation.last_inbound_at, tagged)
+		last_inbound = get_datetime(conversation.last_inbound_at) if conversation.last_inbound_at else None
+		open_now = send_mode(last_inbound, now, tagged) is not None
+		closes = window_closes_at(last_inbound, tagged)
 		templates = channel_templates(conversation.channel) if on_whatsapp else []
 		threads.append(
 			{
@@ -132,7 +134,7 @@ def get_threads(reference_doctype: str, reference_name: str) -> list[dict[str, A
 	return threads
 
 
-def channel_templates(channel: str) -> list[dict[str, Any]]:
+def channel_templates(channel: str) -> list[Row]:
 	"""A WhatsApp channel's approved templates, for the reply dialog's picker."""
 	return frappe.get_all(
 		WHATSAPP_TEMPLATE,

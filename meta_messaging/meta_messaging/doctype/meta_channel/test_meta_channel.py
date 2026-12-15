@@ -20,6 +20,9 @@ class TestMetaChannel(IntegrationTestCase):
 		super().setUpClass()
 		install.ensure()
 
+	def new_channel(self, **fields: object) -> MetaChannel:
+		return cast(MetaChannel, frappe.get_doc({"doctype": common.CHANNEL, **fields}))
+
 	def make_channel(self, **fields: object) -> MetaChannel:
 		doc = frappe.get_doc(
 			{"doctype": common.CHANNEL, "page_id": base.new_id(), "access_token": base.PAGE_TOKEN, **fields}
@@ -45,27 +48,24 @@ class TestMetaChannel(IntegrationTestCase):
 		frappe.db.set_value(common.CHANNEL, channel.name, "access_token", None)
 		frappe.db.delete("__Auth", {"doctype": common.CHANNEL, "name": channel.name})
 		with self.assertRaisesRegex(frappe.ValidationError, "has no access token"):
-			common.channel_token(channel.name)
+			common.channel_token(str(channel.name))
 
 	def test_channel_takes_its_page_from_crm_facebook_page(self) -> None:
 		page_id = base.new_id()
 		frappe.get_doc({"doctype": "Facebook Page", "id": page_id, "page_name": "CRM's Page"}).insert(
 			ignore_permissions=True
 		)
-		channel = frappe.get_doc(
-			{"doctype": common.CHANNEL, "facebook_page": page_id, "access_token": base.PAGE_TOKEN}
-		).insert(ignore_permissions=True)
+		channel = self.new_channel(facebook_page=page_id, access_token=base.PAGE_TOKEN)
+		channel.insert(ignore_permissions=True)
 		self.assertEqual((channel.page_id, channel.page_name), (page_id, "CRM's Page"))
-		named = frappe.get_doc(
-			{"doctype": common.CHANNEL, "facebook_page": page_id, "page_id": page_id, "page_name": "Ours"}
-		)
+		named = self.new_channel(facebook_page=page_id, page_id=page_id, page_name="Ours")
 		named.validate()
 		self.assertEqual(named.page_name, "Ours")
-		mismatched = frappe.get_doc({"doctype": common.CHANNEL, "facebook_page": page_id, "page_id": base.new_id()})
+		mismatched = self.new_channel(facebook_page=page_id, page_id=base.new_id())
 		with self.assertRaisesRegex(frappe.ValidationError, "doesn't match the CRM Facebook Page"):
 			mismatched.validate()
 		with self.assertRaisesRegex(frappe.ValidationError, "numeric ID"):
-			frappe.get_doc({"doctype": common.CHANNEL, "page_id": "my-page"}).validate()
+			self.new_channel(page_id="my-page").validate()
 
 	def test_channel_business_and_lead_type_need_crm_multi_company(self) -> None:
 		channel = self.make_channel()
@@ -75,7 +75,11 @@ class TestMetaChannel(IntegrationTestCase):
 		channel.reload()
 		channel.lead_type = "Sales Prospect"
 		installed = {"DocType": True, "CRM Lead Type": False}
-		with patch.object(frappe.db, "exists", side_effect=lambda doctype, name=None: installed[doctype]):
+
+		def exists(doctype: str, _name: object = None) -> bool:
+			return installed[doctype]
+
+		with patch.object(frappe.db, "exists", side_effect=exists):
 			with self.assertRaisesRegex(frappe.ValidationError, "not found"):
 				channel.check_crm_links()
 			installed["CRM Lead Type"] = True

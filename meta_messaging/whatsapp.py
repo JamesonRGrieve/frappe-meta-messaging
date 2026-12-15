@@ -98,7 +98,7 @@ def parameters(row: MetaWhatsAppTemplate, reference_doctype: str, reference_name
 		if value is None or str(value).strip() == "":
 			frappe.throw(
 				_("Template {0} needs {1}, which is empty on {2}").format(
-					row.template_name, _(meta.get_label(field)), reference_name
+					row.template_name, _(meta.get_label(field) or field), reference_name
 				)
 			)
 		values.append(str(value).strip())

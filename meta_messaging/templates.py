@@ -30,51 +30,56 @@ class Template:
 	body: str
 
 
+def _objects(value: Any) -> list[dict[str, Any]]:
+	"""The JSON objects in a list (a template's components, a component's buttons); anything else is skipped."""
+	items: list[Any] = value if isinstance(value, list) else []
+	return [item for item in items if isinstance(item, dict)]
+
+
+def _upper(part: dict[str, Any], key: str, default: str = "") -> str:
+	return str(part.get(key) or default).upper()
+
+
 def _component(raw: dict[str, Any], kind: str) -> dict[str, Any]:
-	for component in raw.get("components") or []:
-		if isinstance(component, dict) and str(component.get("type") or "").upper() == kind:
+	for component in _objects(raw.get("components")):
+		if _upper(component, "type") == kind:
 			return component
 	return {}
 
 
 def _needs_other_values(raw: dict[str, Any]) -> bool:
 	"""A part other than the body that would need a value at send time."""
-	for component in raw.get("components") or []:
-		if not isinstance(component, dict):
-			continue
-		kind = str(component.get("type") or "").upper()
+	for component in _objects(raw.get("components")):
+		kind = _upper(component, "type")
 		if kind not in PLAIN_COMPONENTS:
 			return True
 		if kind == "HEADER" and (
-			str(component.get("format") or "TEXT").upper() != "TEXT"
-			or ANY_PLACEHOLDER.search(str(component.get("text") or ""))
+			_upper(component, "format", "TEXT") != "TEXT" or ANY_PLACEHOLDER.search(str(component.get("text") or ""))
 		):
 			return True
-		buttons = component.get("buttons") if kind == "BUTTONS" else None
-		for button in buttons if isinstance(buttons, list) else []:
-			if not isinstance(button, dict):
-				continue
-			if str(button.get("type") or "").upper() in VALUE_BUTTONS or "{{" in str(button.get("url") or ""):
+		for button in _objects(component.get("buttons")) if kind == "BUTTONS" else []:
+			if _upper(button, "type") in VALUE_BUTTONS or "{{" in str(button.get("url") or ""):
 				return True
 	return False
 
 
 def sendable(raw: Any) -> Template | None:
 	"""The template, if this app can send it."""
-	if not isinstance(raw, dict) or raw.get("status") != APPROVED or not raw.get("name") or not raw.get("language"):
+	template: dict[str, Any] = raw if isinstance(raw, dict) else {}
+	if template.get("status") != APPROVED or not template.get("name") or not template.get("language"):
 		return None
-	if str(raw.get("parameter_format") or "").upper() == NAMED or _needs_other_values(raw):
+	if _upper(template, "parameter_format") == NAMED or _needs_other_values(template):
 		return None
-	body = str(_component(raw, "BODY").get("text") or "")
-	numbered = PLACEHOLDER.findall(body)
+	body = str(_component(template, "BODY").get("text") or "")
+	numbered: list[str] = PLACEHOLDER.findall(body)
 	numbers = {int(number) for number in numbered}
 	# Every placeholder numbered, and numbered 1..n without a gap.
 	if len(ANY_PLACEHOLDER.findall(body)) != len(numbered) or numbers != set(range(1, len(numbers) + 1)):
 		return None
 	return Template(
-		name=str(raw["name"]),
-		language=str(raw["language"]),
-		category=str(raw.get("category") or ""),
+		name=str(template["name"]),
+		language=str(template["language"]),
+		category=str(template.get("category") or ""),
 		parameter_count=len(numbers),
 		body=body,
 	)

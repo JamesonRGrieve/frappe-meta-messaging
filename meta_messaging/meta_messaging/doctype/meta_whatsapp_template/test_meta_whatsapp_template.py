@@ -12,7 +12,6 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.core.doctype.user.user import User
 from frappe.tests import IntegrationTestCase
 from frappe.utils import now_datetime
 from meta_messaging import common, inbound, install, outbound, whatsapp
@@ -50,10 +49,7 @@ class TestWhatsApp(IntegrationTestCase):
 			{"enabled": 1, "create_leads": 1, "fetch_profiles": 1, "download_attachments": 1, "max_attachment_mb": 1}
 		)
 		settings.save(ignore_permissions=True)
-		user = frappe.get_doc(
-			{"doctype": "User", "email": base.SALES_USER, "first_name": "Meta Sales", "send_welcome_email": 0}
-		).insert(ignore_permissions=True, ignore_if_duplicate=True)
-		cast(User, user).add_roles("Sales User")
+		base.make_sales_user(base.SALES_USER, "Meta Sales")
 
 	def setUp(self) -> None:
 		self.graph = base.Graph()
@@ -131,7 +127,7 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertEqual(stored.status, "Processed", stored.error)
 		return name
 
-	def row(self, doctype: str, filters: object, *fields: str) -> Any:
+	def row(self, doctype: str, filters: str | dict[str, Any], *fields: str) -> Any:
 		found = frappe.db.get_value(doctype, filters, list(fields), as_dict=True)
 		assert found is not None
 		return found
@@ -187,8 +183,11 @@ class TestWhatsApp(IntegrationTestCase):
 			self.make_channel(base.new_id(), whatsapp_business_account_id="northwind")
 		with self.assertRaisesRegex(frappe.ValidationError, "no Facebook Page or Instagram account"):
 			self.make_channel(base.new_id(), instagram_account_id=base.new_id())
-		messenger = frappe.get_doc(
-			{"doctype": common.CHANNEL, "page_id": base.new_id(), "whatsapp_business_account_id": WABA_ID}
+		messenger = cast(
+			MetaChannel,
+			frappe.get_doc(
+				{"doctype": common.CHANNEL, "page_id": base.new_id(), "whatsapp_business_account_id": WABA_ID}
+			),
 		)
 		with self.assertRaisesRegex(frappe.ValidationError, "Only a WhatsApp channel"):
 			messenger.validate()
@@ -271,8 +270,8 @@ class TestWhatsApp(IntegrationTestCase):
 		(message,) = frappe.get_all(
 			common.COMMUNICATION, filters={"meta_conversation": conversation.name}, fields=["subject", "content"]
 		)
-		self.assertEqual(message.subject, "WhatsApp: Kerry Fisher")
-		self.assertIn("Do you ship to Calgary?", str(message.content))
+		self.assertEqual(message.get("subject"), "WhatsApp: Kerry Fisher")
+		self.assertIn("Do you ship to Calgary?", str(message.get("content")))
 		# No profile lookup: the fake would have failed an unexpected call.
 		self.assertEqual(self.graph.calls, [])
 		title = frappe.get_all(common.WEBHOOK_EVENT, order_by="creation desc", limit=1, pluck="title")[0]

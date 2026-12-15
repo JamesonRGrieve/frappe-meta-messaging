@@ -123,6 +123,19 @@ def requests_downloader(url: str, max_bytes: int, timeout: float, headers: Mappi
 		raise GraphError(f"Could not download the attachment ({type(error).__name__})") from None
 
 
+def _object(value: Any) -> dict[str, Any]:
+	"""A JSON object from a Graph reply, or an empty one when the part is missing or not an object."""
+	if isinstance(value, dict):
+		return value
+	return {}
+
+
+def _objects(value: Any) -> list[dict[str, Any]]:
+	"""The JSON objects in a Graph reply's list; anything else is skipped."""
+	items: list[Any] = value if isinstance(value, list) else []
+	return [_object(item) for item in items if isinstance(item, dict)]
+
+
 def _error(response: Response) -> GraphError:
 	error = response.body.get("error") if isinstance(response.body, dict) else None
 	if isinstance(error, dict):
@@ -183,8 +196,8 @@ class GraphClient:
 			body["tag"] = tag
 		if reply_to_mid:
 			body["reply_to"] = {"mid": reply_to_mid}
-		result = self._call("POST", f"{page_id}/messages", token, body=body)
-		if not isinstance(result, dict) or not result.get("message_id"):
+		result = _object(self._call("POST", f"{page_id}/messages", token, body=body))
+		if not result.get("message_id"):
 			raise GraphError("The Graph API accepted the message but returned no message id")
 		return SendResult(recipient_id=str(result.get("recipient_id") or psid), message_id=str(result["message_id"]))
 
@@ -202,9 +215,7 @@ class GraphClient:
 
 	def user_profile(self, psid: str, token: str, fields: tuple[str, ...] = PROFILE_FIELDS) -> dict[str, str]:
 		"""The person's name fields, or an empty dict when Meta withholds them."""
-		result = self._call("GET", psid, token, params={"fields": ",".join(fields)})
-		if not isinstance(result, dict):
-			return {}
+		result = _object(self._call("GET", psid, token, params={"fields": ",".join(fields)}))
 		return {key: str(result[key]) for key in fields if result.get(key)}
 
 	def download(self, url: str, max_bytes: int) -> Download:
@@ -215,13 +226,13 @@ class GraphClient:
 	def send_whatsapp(self, phone_id: str, token: str, to: str, message: Mapping[str, Any]) -> SendResult:
 		"""Send one WhatsApp message (``message`` carries ``type`` and its part)."""
 		body = {"messaging_product": WHATSAPP_PRODUCT, "recipient_type": "individual", "to": to, **message}
-		result = self._call("POST", f"{phone_id}/messages", token, body=body)
-		messages = result.get("messages") if isinstance(result, dict) else None
-		if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict):
+		result = _object(self._call("POST", f"{phone_id}/messages", token, body=body))
+		messages: list[Any] = result.get("messages") if isinstance(result.get("messages"), list) else []
+		if not messages or not isinstance(messages[0], dict):
 			raise GraphError("The Graph API accepted the message but returned no message id")
-		contacts = result.get("contacts")
-		contact = contacts[0] if isinstance(contacts, list) and contacts and isinstance(contacts[0], dict) else {}
-		return SendResult(recipient_id=str(contact.get("wa_id") or to), message_id=str(messages[0]["id"]))
+		contacts: list[Any] = result.get("contacts") if isinstance(result.get("contacts"), list) else []
+		contact = _object(contacts[0] if contacts else None)
+		return SendResult(recipient_id=str(contact.get("wa_id") or to), message_id=str(_object(messages[0])["id"]))
 
 	def send_whatsapp_text(
 		self, phone_id: str, token: str, to: str, text: str, reply_to_mid: str | None = None
@@ -247,23 +258,21 @@ class GraphClient:
 		templates: list[dict[str, Any]] = []
 		params = {"fields": ",".join(TEMPLATE_FIELDS), "limit": str(TEMPLATE_PAGE_SIZE)}
 		for _page in range(MAX_TEMPLATE_PAGES):
-			result = self._call("GET", f"{waba_id}/message_templates", token, params=params)
-			if not isinstance(result, dict):
+			raw = self._call("GET", f"{waba_id}/message_templates", token, params=params)
+			if not isinstance(raw, dict):
 				break
-			data = result.get("data")
-			templates += [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
-			paging = result.get("paging")
-			cursors = paging.get("cursors") if isinstance(paging, dict) else None
-			after = cursors.get("after") if isinstance(cursors, dict) else None
-			if not (isinstance(paging, dict) and paging.get("next") and after):
+			result = _object(raw)
+			templates += _objects(result.get("data"))
+			paging = _object(result.get("paging"))
+			after = _object(paging.get("cursors")).get("after")
+			if not (paging.get("next") and after):
 				break
 			params = {**params, "after": str(after)}
 		return templates
 
 	def download_media(self, media_id: str, token: str, max_bytes: int) -> Download:
 		"""A WhatsApp media file: its URL from the Graph API, then the file with the token as a Bearer header."""
-		result = self._call("GET", media_id, token)
-		url = result.get("url") if isinstance(result, dict) else None
+		url = _object(self._call("GET", media_id, token)).get("url")
 		if not url:
 			raise GraphError("The Graph API returned no URL for the media")
 		return self.downloader(str(url), max_bytes, DOWNLOAD_TIMEOUT_S, {"Authorization": f"Bearer {token}"})

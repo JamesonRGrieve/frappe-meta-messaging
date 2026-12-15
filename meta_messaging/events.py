@@ -290,10 +290,29 @@ def _list(value: Any, where: str) -> list[Any]:
 	return value
 
 
+def _object(value: Any, where: str) -> dict[str, Any]:
+	if not isinstance(value, dict):
+		raise PayloadError(f"{where}: not an object")
+	return value
+
+
+def _array(value: Any) -> list[Any]:
+	"""An optional list: the list, or an empty one when it is missing or not a list."""
+	if isinstance(value, list):
+		return value
+	return []
+
+
+def _object_or_empty(value: Any) -> dict[str, Any]:
+	"""An optional part: the object, or an empty one when it is missing or not an object."""
+	if isinstance(value, dict):
+		return value
+	return {}
+
+
 def _whatsapp_part(message: dict[str, Any], kind: str) -> tuple[str | None, tuple[Attachment, ...]]:
 	"""A WhatsApp message's text and attachments, from the part its type names."""
-	part = message.get(kind)
-	part = part if isinstance(part, dict) else {}
+	part = _object_or_empty(message.get(kind))
 	if kind == "text":
 		return _text(part.get("body")), ()
 	if kind in WHATSAPP_MEDIA:
@@ -302,8 +321,8 @@ def _whatsapp_part(message: dict[str, Any], kind: str) -> tuple[str | None, tupl
 	if kind == "button":
 		return _text(part.get("text")), ()
 	if kind == "interactive":
-		reply = part.get("button_reply") or part.get("list_reply")
-		return (_text(reply.get("title")) if isinstance(reply, dict) else None), ()
+		reply = _object_or_empty(part.get("button_reply") or part.get("list_reply"))
+		return _text(reply.get("title")), ()
 	# location, contacts, reaction, unsupported, ...: shown as a label.
 	return None, (Attachment(type=kind),)
 
@@ -311,19 +330,16 @@ def _whatsapp_part(message: dict[str, Any], kind: str) -> tuple[str | None, tupl
 def _whatsapp_referral(raw: Any, where: str) -> Referral | None:
 	if raw is None:
 		return None
-	if not isinstance(raw, dict):
-		raise PayloadError(f"{where}: not an object")
-	ad = raw.get("source_type") == WHATSAPP_AD
-	return Referral(source="ADS" if ad else _text(raw.get("source_type")), ad_id=_text(raw.get("source_id")))
+	referral = _object(raw, where)
+	ad = referral.get("source_type") == WHATSAPP_AD
+	return Referral(source="ADS" if ad else _text(referral.get("source_type")), ad_id=_text(referral.get("source_id")))
 
 
-def _whatsapp_message(phone_id: str, message: Any, names: dict[str, str], where: str) -> MessageEvent:
-	if not isinstance(message, dict):
-		raise PayloadError(f"{where}: not an object")
+def _whatsapp_message(phone_id: str, raw: Any, names: dict[str, str], where: str) -> MessageEvent:
+	message = _object(raw, where)
 	wa_id = str(_require(message, "from", where))
 	kind = str(_require(message, "type", where))
 	text, attachments = _whatsapp_part(message, kind)
-	context = message.get("context")
 	return MessageEvent(
 		page_id=phone_id,
 		psid=wa_id,
@@ -332,17 +348,16 @@ def _whatsapp_message(phone_id: str, message: Any, names: dict[str, str], where:
 		is_echo=False,
 		text=text,
 		attachments=attachments,
-		reply_to_mid=_text(context.get("id")) if isinstance(context, dict) else None,
+		reply_to_mid=_text(_object_or_empty(message.get("context")).get("id")),
 		referral=_whatsapp_referral(message.get("referral"), f"{where}.referral"),
 		sender_name=names.get(wa_id),
 	)
 
 
-def _whatsapp_status(phone_id: str, status: Any, where: str) -> StatusEvent:
-	if not isinstance(status, dict):
-		raise PayloadError(f"{where}: not an object")
-	errors = status.get("errors")
-	first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+def _whatsapp_status(phone_id: str, raw: Any, where: str) -> StatusEvent:
+	status = _object(raw, where)
+	errors = _array(status.get("errors"))
+	first = _object_or_empty(errors[0] if errors else None)
 	return StatusEvent(
 		page_id=phone_id,
 		psid=str(_require(status, "recipient_id", where)),
@@ -353,24 +368,30 @@ def _whatsapp_status(phone_id: str, status: Any, where: str) -> StatusEvent:
 	)
 
 
+def _contact_names(contacts: list[Any]) -> dict[str, str]:
+	"""WhatsApp ID → the name the person's profile gives, for the contacts that have one."""
+	names: dict[str, str] = {}
+	for raw in contacts:
+		contact = _object_or_empty(raw)
+		name = _object_or_empty(contact.get("profile")).get("name")
+		if name:
+			names[str(contact.get("wa_id"))] = str(name)
+	return names
+
+
 def _whatsapp(entry: dict[str, Any], where: str) -> list[Event]:
 	"""The events in one WhatsApp entry's changes."""
 	events: list[Event] = []
-	for index, change in enumerate(_list(entry.get("changes"), f"{where}.changes")):
+	for index, raw in enumerate(_list(entry.get("changes"), f"{where}.changes")):
 		part = f"{where}.changes[{index}]"
-		if not isinstance(change, dict):
-			raise PayloadError(f"{part}: not an object")
+		change = _object(raw, part)
 		if change.get("field") != "messages":
 			events.append(UnhandledEvent(page_id=str(entry["id"]), timestamp_ms=0, kinds=(str(change.get("field")),)))
 			continue
-		value = _require(change, "value", part)
+		value = _object(_require(change, "value", part), f"{part}.value")
 		metadata = _require(value, "metadata", f"{part}.value")
 		phone_id = str(_require(metadata, "phone_number_id", f"{part}.value.metadata"))
-		names = {
-			str(contact.get("wa_id")): str(contact["profile"]["name"])
-			for contact in _list(value.get("contacts"), f"{part}.value.contacts")
-			if isinstance(contact, dict) and isinstance(contact.get("profile"), dict) and contact["profile"].get("name")
-		}
+		names = _contact_names(_list(value.get("contacts"), f"{part}.value.contacts"))
 		for position, message in enumerate(_list(value.get("messages"), f"{part}.value.messages")):
 			events.append(_whatsapp_message(phone_id, message, names, f"{part}.value.messages[{position}]"))
 		for position, status in enumerate(_list(value.get("statuses"), f"{part}.value.statuses")):
@@ -405,33 +426,38 @@ def parse_payload(payload: Any) -> list[Event]:
 	return sorted(events, key=lambda e: e.timestamp_ms)
 
 
+def _whatsapp_changes(changes: Any) -> list[tuple[str | None, dict[str, Any]]]:
+	"""Each WhatsApp change's phone number ID (if it names one) and value, skipping what isn't an object."""
+	found: list[tuple[str | None, dict[str, Any]]] = []
+	for change in _array(changes):
+		value = _object_or_empty(_object_or_empty(change).get("value"))
+		if not value:
+			continue
+		phone_id = _object_or_empty(value.get("metadata")).get("phone_number_id")
+		found.append((str(phone_id) if phone_id else None, value))
+	return found
+
+
 def summary(payload: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 	"""A payload's object, Page IDs and event kinds, for a stored event's label. Never raises: a payload
 	``parse_payload`` refuses is still stored, and still gets a label."""
-	if not isinstance(payload, dict):
-		return "", (), ()
+	body = _object_or_empty(payload)
 	pages: list[str] = []
 	kinds: set[str] = set()
-	entries = payload.get("entry")
-	for entry in entries if isinstance(entries, list) else []:
-		if not isinstance(entry, dict):
+	for raw in _array(body.get("entry")):
+		if not isinstance(raw, dict):
 			continue
+		entry = _object_or_empty(raw)
 		# A WhatsApp entry is named by its business account; its changes name the phone number, the channel's key.
 		changes = entry.get("changes")
 		if "id" in entry and str(entry["id"]) not in pages and not isinstance(changes, list):
 			pages.append(str(entry["id"]))
-		for change in changes if isinstance(changes, list) else []:
-			value = change.get("value") if isinstance(change, dict) else None
-			if not isinstance(value, dict):
-				continue
-			metadata = value.get("metadata")
-			phone_id = metadata.get("phone_number_id") if isinstance(metadata, dict) else None
-			if phone_id and str(phone_id) not in pages:
-				pages.append(str(phone_id))
+		for phone_id, value in _whatsapp_changes(changes):
+			if phone_id and phone_id not in pages:
+				pages.append(phone_id)
 			kinds.update(key for key in WHATSAPP_CHANGE_KINDS if value.get(key))
 		for key in BATCH_KEYS:
-			batch = entry.get(key)
-			for event in batch if isinstance(batch, list) else []:
+			for event in _array(entry.get(key)):
 				if isinstance(event, dict):
-					kinds.update(name for name in event if name not in ENVELOPE_KEYS)
-	return str(payload.get("object") or ""), tuple(pages), tuple(sorted(kinds))
+					kinds.update(name for name in _object_or_empty(event) if name not in ENVELOPE_KEYS)
+	return str(body.get("object") or ""), tuple(pages), tuple(sorted(kinds))
