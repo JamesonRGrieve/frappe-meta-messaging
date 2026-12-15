@@ -51,8 +51,8 @@ SITE=mm.test
 # fetched at depth 1 by its full commit id, installed --no-deps, and installed on the site before the app. Zephyrex
 # apps come from https://git.zephyrex.dev/Zephyrex/<repo>.git, at the commit prod runs (or the batch pins).
 DEPS=(
-	# Frappe CRM: the Zephyrex fork's zephyrex/version-16 at d338f83 (gate run 609 green; CoS GO, 2026-12-15).
-	"crm https://git.zephyrex.dev/Zephyrex/frappe-crm.git d338f8383687ebf4c874b78aa31fa77588459eae"
+	# Frappe CRM: the Zephyrex fork's zephyrex/version-16 at c56c513 (16.9.0 merge; gate PASS in FDM batch 2016).
+	"crm https://git.zephyrex.dev/Zephyrex/frappe-crm.git c56c5131f4beeb245859dc7f414ad2eef1eaba78"
 	# The conversations inbox this app is a channel of, at its gate commit 5a9e3e2 (FDM, 2026-12-15: pinned test-only
 	# until it lands on main).
 	"conversations https://git.zephyrex.dev/Zephyrex/frappe-conversations.git 5a9e3e2aedcf016d452c7311ad3fceaa7a5c1a6e"
