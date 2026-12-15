@@ -8,25 +8,18 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from meta_messaging import common, install
+from meta_messaging import common
 from meta_messaging.meta_messaging.doctype.meta_channel.meta_channel import MetaChannel
-from meta_messaging.meta_messaging.doctype.meta_conversation import test_meta_conversation as base
-from meta_messaging.tests import schema
+from meta_messaging.tests import schema, test_messenger
 
 
 class TestMetaChannel(IntegrationTestCase):
-	@classmethod
-	def setUpClass(cls) -> None:
-		super().setUpClass()
-		install.ensure()
-
 	def new_channel(self, **fields: object) -> MetaChannel:
 		return cast(MetaChannel, frappe.get_doc({"doctype": common.CHANNEL, **fields}))
 
 	def make_channel(self, **fields: object) -> MetaChannel:
-		doc = frappe.get_doc(
-			{"doctype": common.CHANNEL, "page_id": base.new_id(), "access_token": base.PAGE_TOKEN, **fields}
-		)
+		page_id, token = test_messenger.new_id(), test_messenger.PAGE_TOKEN
+		doc = frappe.get_doc({"doctype": common.CHANNEL, "page_id": page_id, "access_token": token, **fields})
 		return cast(MetaChannel, doc.insert(ignore_permissions=True))
 
 	def test_title_is_the_page_name_or_the_page_ids_tail(self) -> None:
@@ -37,7 +30,7 @@ class TestMetaChannel(IntegrationTestCase):
 		self.assertFalse(unnamed.page_name)
 
 	def test_instagram_account_shows_in_the_title_and_must_be_numeric(self) -> None:
-		channel = self.make_channel(page_name="Northwind Outdoor", instagram_account_id=base.new_id())
+		channel = self.make_channel(page_name="Northwind Outdoor", instagram_account_id=test_messenger.new_id())
 		self.assertEqual(channel.title, "Northwind Outdoor (Messenger, Instagram)")
 		channel.instagram_account_id = "northwind.outdoor"
 		with self.assertRaisesRegex(frappe.ValidationError, "account's numeric ID"):
@@ -51,11 +44,11 @@ class TestMetaChannel(IntegrationTestCase):
 			common.channel_token(str(channel.name))
 
 	def test_channel_takes_its_page_from_crm_facebook_page(self) -> None:
-		page_id = base.new_id()
+		page_id = test_messenger.new_id()
 		frappe.get_doc({"doctype": "Facebook Page", "id": page_id, "page_name": "CRM's Page"}).insert(
 			ignore_permissions=True
 		)
-		channel = self.new_channel(facebook_page=page_id, access_token=base.PAGE_TOKEN)
+		channel = self.new_channel(facebook_page=page_id, access_token=test_messenger.PAGE_TOKEN)
 		channel.insert(ignore_permissions=True)
 		self.assertEqual((channel.page_id, channel.page_name), (page_id, "CRM's Page"))
 		named = self.new_channel(facebook_page=page_id, page_id=page_id, page_name="Ours")
@@ -63,7 +56,7 @@ class TestMetaChannel(IntegrationTestCase):
 		self.assertIsNone(named.platform)
 		named.validate()
 		self.assertEqual((named.page_name, named.title), ("Ours", "Ours (Messenger)"))
-		mismatched = self.new_channel(facebook_page=page_id, page_id=base.new_id())
+		mismatched = self.new_channel(facebook_page=page_id, page_id=test_messenger.new_id())
 		with self.assertRaisesRegex(frappe.ValidationError, "doesn't match the CRM Facebook Page"):
 			mismatched.validate()
 		with self.assertRaisesRegex(frappe.ValidationError, "numeric ID"):

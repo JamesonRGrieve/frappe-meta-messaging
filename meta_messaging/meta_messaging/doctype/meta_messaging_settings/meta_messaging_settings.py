@@ -21,14 +21,9 @@ class MetaMessagingSettings(Document):
 
 		api_version: DF.Data
 		app_secret: DF.Password | None
-		create_leads: DF.Check
-		download_attachments: DF.Check
 		enabled: DF.Check
 		fetch_profiles: DF.Check
 		human_agent_replies: DF.Check
-		keep_events_days: DF.Int
-		lead_source: DF.Link | None
-		max_attachment_mb: DF.Int
 		verify_token: DF.Password | None
 	# end: auto-generated types
 

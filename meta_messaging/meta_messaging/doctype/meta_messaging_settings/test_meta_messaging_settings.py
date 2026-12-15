@@ -5,16 +5,11 @@ from __future__ import annotations
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from meta_messaging import common, install
+from meta_messaging import common
 from meta_messaging.tests import schema
 
 
 class TestMetaMessagingSettings(IntegrationTestCase):
-	@classmethod
-	def setUpClass(cls) -> None:
-		super().setUpClass()
-		install.ensure()
-
 	def test_settings_refuse_a_malformed_api_version(self) -> None:
 		settings = frappe.get_doc(common.SETTINGS)
 		settings.api_version = "27"

@@ -1,32 +1,34 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WhatsApp on a real site: the channel and its templates, inbound messages and statuses, replies inside the
-24-hour window and templates outside it. Meta's Graph API is the recording fake of test_meta_conversation, answering
+24-hour window and templates outside it. Meta's Graph API is the recording fake of tests/test_messenger, answering
 with the WhatsApp Cloud API's documented shapes."""
 
 from __future__ import annotations
 
 import base64
-import json
 from datetime import datetime, timedelta
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import frappe
+from conversations import common as inbox
+from conversations import inbound as inbox_inbound
+from conversations import outbound as inbox_outbound
+from conversations.conversations.doctype.conversation.conversation import Conversation
 from frappe.tests import IntegrationTestCase
 from frappe.utils import now_datetime
-from meta_messaging import common, inbound, install, outbound, whatsapp
+from meta_messaging import common, inbound, whatsapp
+from meta_messaging.events import MessageEvent, parse_payload
 from meta_messaging.graph import Download, GraphClient, Response
 from meta_messaging.meta_messaging.doctype.meta_channel.meta_channel import MetaChannel
-from meta_messaging.meta_messaging.doctype.meta_conversation import test_meta_conversation as base
-from meta_messaging.meta_messaging.doctype.meta_conversation.meta_conversation import MetaConversation
-from meta_messaging.tests import schema
+from meta_messaging.tests import schema, test_messenger
 
 WABA_ID = "102290129340398"
 BODY = "Hi {{1}}, your quote is ready."
 
 
 def seconds(at: datetime) -> str:
-	return str(base.ms(at) // 1000)
+	return str(test_messenger.ms(at) // 1000)
 
 
 def approved(name: str, body: str, language: str = "en_US") -> dict[str, Any]:
@@ -43,19 +45,15 @@ class TestWhatsApp(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls) -> None:
 		super().setUpClass()
-		install.ensure()
-		settings = frappe.get_single(common.SETTINGS)
-		settings.update(
-			{"enabled": 1, "create_leads": 1, "fetch_profiles": 1, "download_attachments": 1, "max_attachment_mb": 1}
-		)
-		settings.save(ignore_permissions=True)
-		base.make_sales_user(base.SALES_USER, "Meta Sales")
+		test_messenger.configure(common.SETTINGS, enabled=1, fetch_profiles=1)
+		test_messenger.configure(inbox.SETTINGS, enabled=1, create_leads=1, download_attachments=1, max_attachment_mb=1)
+		test_messenger.make_sales_user(test_messenger.SALES_USER, "Meta Sales")
 
 	def setUp(self) -> None:
-		self.graph = base.Graph()
+		self.graph = test_messenger.Graph()
 		common.set_graph_client(GraphClient(transport=self.graph.transport, downloader=self.graph.downloader))
-		self.phone_id = base.new_id()
-		self.wa_id = base.new_id()
+		self.phone_id = test_messenger.new_id()
+		self.wa_id = test_messenger.new_id()
 		self.channel = self.make_channel(self.phone_id, page_name="Northwind Sales")
 
 	def tearDown(self) -> None:
@@ -71,7 +69,7 @@ class TestWhatsApp(IntegrationTestCase):
 				"platform": common.WHATSAPP,
 				"page_id": phone_id,
 				"whatsapp_business_account_id": WABA_ID,
-				"access_token": base.PAGE_TOKEN,
+				"access_token": test_messenger.PAGE_TOKEN,
 				"lead_owner": "Administrator",
 				**fields,
 			}
@@ -118,13 +116,9 @@ class TestWhatsApp(IntegrationTestCase):
 		}
 
 	def deliver(self, payload: dict[str, Any]) -> str:
-		event = frappe.get_doc({"doctype": common.WEBHOOK_EVENT, "payload": json.dumps(payload)}).insert(
-			ignore_permissions=True
-		)
-		name = str(event.name)
-		inbound.process_event(name)
-		stored = self.row(common.WEBHOOK_EVENT, name, "status", "error")
-		self.assertEqual(stored.status, "Processed", stored.error)
+		name = test_messenger.deliver(payload)
+		stored = test_messenger.event_state(name)
+		self.assertEqual(stored["status"], "Processed", stored["error"])
 		return name
 
 	def row(self, doctype: str, filters: str | dict[str, Any], *fields: str) -> Any:
@@ -132,15 +126,15 @@ class TestWhatsApp(IntegrationTestCase):
 		assert found is not None
 		return found
 
-	def conversation(self) -> MetaConversation:
-		name = frappe.db.get_value(common.CONVERSATION, {"channel": self.channel.name, "participant_id": self.wa_id})
+	def conversation(self) -> Conversation:
+		name = inbox_inbound.find_conversation(common.CHANNEL, str(self.channel.name), self.wa_id)
 		self.assertTrue(name)
-		return cast(MetaConversation, frappe.get_doc(common.CONVERSATION, str(name)))
+		return cast(Conversation, frappe.get_doc(inbox.CONVERSATION, str(name)))
 
-	def start(self, minutes_ago: int = 5, name: str = "Kerry Fisher") -> MetaConversation:
+	def start(self, minutes_ago: int = 5, name: str = "Kerry Fisher") -> Conversation:
 		contacts = [{"profile": {"name": name}, "wa_id": self.wa_id}]
 		at = now_datetime() - timedelta(minutes=minutes_ago)
-		self.deliver(self.payload(contacts=contacts, messages=[self.message(f"wamid.{base.new_id()}", at)]))
+		self.deliver(self.payload(contacts=contacts, messages=[self.message(f"wamid.{test_messenger.new_id()}", at)]))
 		return self.conversation()
 
 	def sent(self, wamid: str) -> Response:
@@ -150,7 +144,7 @@ class TestWhatsApp(IntegrationTestCase):
 		)
 
 	def communication(self, wamid: str, *fields: str) -> Any:
-		return self.row(common.COMMUNICATION, {"meta_message_id": wamid}, *fields)
+		return self.row(inbox.COMMUNICATION, {inbox.MESSAGE_ID_FIELD: wamid}, *fields)
 
 	def add_template(self, name: str, body: str, count: int, fields: str | None = None) -> str:
 		self.channel.append(
@@ -175,18 +169,18 @@ class TestWhatsApp(IntegrationTestCase):
 
 	def test_whatsapp_channel_title_and_checks(self) -> None:
 		self.assertEqual(self.channel.title, "Northwind Sales (WhatsApp)")
-		unnamed = self.make_channel(base.new_id())
+		unnamed = self.make_channel(test_messenger.new_id())
 		self.assertEqual(unnamed.title, f"Number {unnamed.page_id[-4:]} (WhatsApp)")
 		with self.assertRaisesRegex(frappe.ValidationError, "not the phone number"):
 			self.make_channel("+1 780 555 0100")
 		with self.assertRaisesRegex(frappe.ValidationError, "WhatsApp Business Account ID must be"):
-			self.make_channel(base.new_id(), whatsapp_business_account_id="northwind")
+			self.make_channel(test_messenger.new_id(), whatsapp_business_account_id="northwind")
 		with self.assertRaisesRegex(frappe.ValidationError, "no Facebook Page or Instagram account"):
-			self.make_channel(base.new_id(), instagram_account_id=base.new_id())
+			self.make_channel(test_messenger.new_id(), instagram_account_id=test_messenger.new_id())
 		messenger = cast(
 			MetaChannel,
 			frappe.get_doc(
-				{"doctype": common.CHANNEL, "page_id": base.new_id(), "whatsapp_business_account_id": WABA_ID}
+				{"doctype": common.CHANNEL, "page_id": test_messenger.new_id(), "whatsapp_business_account_id": WABA_ID}
 			),
 		)
 		with self.assertRaisesRegex(frappe.ValidationError, "Only a WhatsApp channel"):
@@ -226,14 +220,14 @@ class TestWhatsApp(IntegrationTestCase):
 
 	def test_sync_refusals(self) -> None:
 		messenger = frappe.get_doc(
-			{"doctype": common.CHANNEL, "page_id": base.new_id(), "access_token": base.PAGE_TOKEN}
+			{"doctype": common.CHANNEL, "page_id": test_messenger.new_id(), "access_token": test_messenger.PAGE_TOKEN}
 		).insert(ignore_permissions=True)
 		with self.assertRaisesRegex(frappe.ValidationError, "Only a WhatsApp channel has message templates"):
 			whatsapp.sync_templates(str(messenger.name))
 		self.graph.answers.append(Response(400, {"error": {"message": "Invalid WABA", "code": 100}}))
 		with self.assertRaisesRegex(frappe.ValidationError, "WhatsApp refused the template list: Invalid WABA"):
 			whatsapp.sync_templates(str(self.channel.name))
-		frappe.set_user(base.SALES_USER)
+		frappe.set_user(test_messenger.SALES_USER)
 		with self.assertRaises(frappe.PermissionError):
 			cast(MetaChannel, frappe.get_doc(common.CHANNEL, str(self.channel.name))).sync_templates()
 
@@ -243,7 +237,7 @@ class TestWhatsApp(IntegrationTestCase):
 				raise RuntimeError("token expired")
 			return 0
 
-		other = self.make_channel(base.new_id())
+		other = self.make_channel(test_messenger.new_id())
 		commit, rollback = MagicMock(), MagicMock()
 		with (
 			patch.object(whatsapp, "sync_templates", side_effect=sync) as synced,
@@ -267,38 +261,39 @@ class TestWhatsApp(IntegrationTestCase):
 		lead = str(conversation.reference_name)
 		values = self.row(common.LEAD, lead, "mobile_no", "source", "first_name")
 		self.assertEqual((values.mobile_no, values.source, values.first_name), (f"+{self.wa_id}", "WhatsApp", "Kerry"))
-		(message,) = frappe.get_all(
-			common.COMMUNICATION, filters={"meta_conversation": conversation.name}, fields=["subject", "content"]
-		)
-		self.assertEqual(message.get("subject"), "WhatsApp: Kerry Fisher")
-		self.assertIn("Do you ship to Calgary?", str(message.get("content")))
+		(message,) = test_messenger.messages(str(conversation.name))
+		self.assertEqual(message["subject"], "WhatsApp: Kerry Fisher")
+		self.assertIn("Do you ship to Calgary?", message["content"])
 		# No profile lookup: the fake would have failed an unexpected call.
 		self.assertEqual(self.graph.calls, [])
-		title = frappe.get_all(common.WEBHOOK_EVENT, order_by="creation desc", limit=1, pluck="title")[0]
+		title = frappe.get_all(inbox.INBOUND_EVENT, order_by="creation desc", limit=1, pluck="title")[0]
 		self.assertIn("Northwind Sales (WhatsApp)", str(title))
 
 	def test_unnamed_sender_and_ad_referral(self) -> None:
 		referral = {"source_type": "ad", "source_id": "120208", "source_url": "https://fb.me/x"}
-		self.deliver(self.payload(messages=[self.message("wamid.ad", referral=referral)]))
+		payload = self.payload(messages=[self.message("wamid.ad", referral=referral)])
+		self.deliver(payload)
 		conversation = self.conversation()
 		self.assertEqual(conversation.participant_name, f"WhatsApp contact {self.wa_id[-4:]}")
-		self.assertEqual(conversation.referral_ad_id, "120208")
-		with patch.object(inbound, "lead_has_field", return_value=True):
-			origin = inbound.lead_origin(conversation)
+		self.assertEqual(conversation.origin_ad_id, "120208")
+		(parsed,) = parse_payload(payload)
+		assert isinstance(parsed, MessageEvent)
+		message = inbound.message(str(self.channel.name), common.WHATSAPP, parsed)
+		with patch.object(inbox_inbound, "lead_has_field", return_value=True):
+			origin = inbox_inbound.lead_origin(conversation, message)
 		self.assertEqual(
 			(origin["cmc_form"], origin["cmc_utm_campaign"], origin["cmc_utm_source"], origin["cmc_utm_medium"]),
-			("WhatsApp: Northwind Sales", "ad 120208", "facebook", "whatsapp"),
+			("WhatsApp: Northwind Sales (WhatsApp)", "ad 120208", "facebook", "whatsapp"),
 		)
-		self.assertEqual(inbound.lead_source(None, common.WHATSAPP), common.WHATSAPP_LEAD_SOURCE)
 
 	def test_media_is_fetched_by_id_with_the_token(self) -> None:
 		url = "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1"
 		self.graph.answers.append(Response(200, {"url": url, "mime_type": "image/jpeg", "id": "media-1"}))
-		self.graph.files[url] = Download(base64.b64decode(base.TINY_JPEG), "image/jpeg")
+		self.graph.files[url] = Download(base64.b64decode(test_messenger.TINY_JPEG), "image/jpeg")
 		image = self.message("wamid.img", type="image", image={"id": "media-1", "caption": "this part"})
 		self.deliver(self.payload(messages=[image]))
 		self.assertTrue(self.graph.calls[-1][1].endswith("/media-1"))
-		self.assertEqual(self.graph.download_headers, [{"Authorization": f"Bearer {base.PAGE_TOKEN}"}])
+		self.assertEqual(self.graph.download_headers, [{"Authorization": f"Bearer {test_messenger.PAGE_TOKEN}"}])
 		communication = self.communication("wamid.img", "name", "content")
 		self.assertIn("this part", communication.content)
 		attached = {"attached_to_doctype": common.COMMUNICATION, "attached_to_name": communication.name}
@@ -308,8 +303,8 @@ class TestWhatsApp(IntegrationTestCase):
 		conversation = self.start()
 		for wamid in ("wamid.read", "wamid.failed", "wamid.delivered"):
 			self.graph.answers.append(self.sent(wamid))
-			outbound.send_message(str(conversation.name), f"about {wamid}")
-		other_phone = base.new_id()
+			test_messenger.send(str(conversation.name), f"about {wamid}")
+		other_phone = test_messenger.new_id()
 		self.make_channel(other_phone)
 		statuses = [
 			self.status("wamid.read", "read"),
@@ -325,16 +320,16 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertEqual(self.communication("wamid.failed", "delivery_status").delivery_status, "Error")
 		delivered = self.communication("wamid.delivered", "read_by_recipient", "delivery_status")
 		self.assertEqual((delivered.read_by_recipient, delivered.delivery_status), (0, "Sent"))
-		self.assertTrue(frappe.db.exists("Error Log", {"method": "Meta Messaging: WhatsApp message not delivered"}))
+		self.assertTrue(frappe.db.exists("Error Log", {"method": "Conversations: message not delivered"}))
 
 	# ------------------------------------------------------------ outbound
 
 	def test_reply_inside_the_window_is_free_text(self) -> None:
 		conversation = self.start()
-		(thread,) = outbound.get_threads(common.LEAD, str(conversation.reference_name))
-		self.assertEqual((thread["platform"], thread["can_reply"], thread["templates"]), ("WhatsApp", True, []))
+		(thread,) = inbox_outbound.get_threads(common.LEAD, str(conversation.reference_name))
+		self.assertEqual((thread["platform"], thread["can_reply"], thread["extras"]), ("WhatsApp", True, []))
 		self.graph.answers.append(self.sent("wamid.reply"))
-		outbound.send_message(str(conversation.name), "Yes, we do.")
+		test_messenger.send(str(conversation.name), "Yes, we do.")
 		self.assertEqual(self.graph.calls[-1][1], f"https://graph.facebook.com/v27.0/{self.phone_id}/messages")
 		self.assertEqual(
 			self.last_body(),
@@ -353,14 +348,16 @@ class TestWhatsApp(IntegrationTestCase):
 		greeting = self.add_template("greeting", BODY, 1, "first_name")
 		conversation = self.start(minutes_ago=2 * 24 * 60)
 		lead = str(conversation.reference_name)
-		(thread,) = outbound.get_threads(common.LEAD, lead)
+		(thread,) = inbox_outbound.get_threads(common.LEAD, lead)
 		self.assertFalse(thread["can_reply"])
-		self.assertEqual([t["template_name"] for t in thread["templates"]], ["greeting"])
+		(extra,) = thread["extras"]
+		self.assertEqual(extra["fieldname"], "template")
+		self.assertEqual([o["label"] for o in extra["options"]], ["greeting (en_US)"])
 		self.assertIn("only an approved WhatsApp template can be sent", thread["html"])
-		with self.assertRaisesRegex(frappe.ValidationError, "send Kerry Fisher an approved WhatsApp template instead"):
-			outbound.send_message(str(conversation.name), "free text")
+		with self.assertRaisesRegex(frappe.ValidationError, "only an approved WhatsApp template can be sent"):
+			test_messenger.send(str(conversation.name), "free text")
 		self.graph.answers.append(self.sent("wamid.template"))
-		outbound.send_message(str(conversation.name), template=greeting)
+		test_messenger.send(str(conversation.name), template=greeting)
 		self.assertEqual(
 			self.last_body()["template"],
 			{
@@ -385,9 +382,9 @@ class TestWhatsApp(IntegrationTestCase):
 			("not-a-row", "isn't one of this channel's approved WhatsApp templates"),
 		):
 			with self.assertRaisesRegex(frappe.ValidationError, message):
-				outbound.send_message(name, template=template)
+				test_messenger.send(name, template=template)
 		self.graph.answers.append(self.sent("wamid.bare"))
-		outbound.send_message(name, template=bare)
+		test_messenger.send(name, template=bare)
 		self.assertEqual(self.communication("wamid.bare", "content").content, "<p>hello_world</p>")
 
 	def test_whatsapp_refusals_are_reported(self) -> None:
@@ -396,29 +393,16 @@ class TestWhatsApp(IntegrationTestCase):
 		refusal = Response(400, {"error": {"message": "Recipient not on WhatsApp", "code": 131026}})
 		self.graph.answers.append(refusal)
 		with self.assertRaisesRegex(frappe.ValidationError, "WhatsApp refused the message: Recipient not on WhatsApp"):
-			outbound.send_message(str(conversation.name), "hi")
+			test_messenger.send(str(conversation.name), "hi")
 		self.graph.answers.append(refusal)
 		with self.assertRaisesRegex(frappe.ValidationError, "WhatsApp refused the message"):
-			outbound.send_message(str(conversation.name), template=bare)
+			test_messenger.send(str(conversation.name), template=bare)
 
-	def test_a_template_is_refused_on_messenger(self) -> None:
-		messenger = frappe.get_doc(
-			{"doctype": common.CHANNEL, "page_id": base.new_id(), "access_token": base.PAGE_TOKEN}
-		).insert(ignore_permissions=True)
-		conversation = frappe.get_doc(
-			{
-				"doctype": common.CONVERSATION,
-				"channel": messenger.name,
-				"participant_id": base.new_id(),
-				"reference_doctype": common.LEAD,
-				"reference_name": self.start().reference_name,
-				"last_inbound_at": now_datetime(),
-			}
-		)
-		conversation.flags.ignore_permissions = True
-		conversation.insert()
-		with self.assertRaisesRegex(frappe.ValidationError, "Templates are WhatsApp's"):
-			outbound.send_message(str(conversation.name), template="any")
+	def test_window_closed_without_templates(self) -> None:
+		conversation = self.start(minutes_ago=2 * 24 * 60)
+		(thread,) = inbox_outbound.get_threads(common.LEAD, str(conversation.reference_name))
+		self.assertEqual((thread["can_reply"], thread["extras"]), (False, []))
+		self.assertIn("The 24-hour reply window is closed", thread["html"])
 
 
 class TestMetaWhatsAppTemplateSchema(schema.SchemaCase):

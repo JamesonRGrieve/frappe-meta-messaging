@@ -4,6 +4,11 @@ Facebook Messenger, Instagram Direct and WhatsApp conversations in [Frappe CRM](
 When someone messages your Facebook Page, the Instagram professional account linked to it, or your WhatsApp business
 number, the conversation lands on a CRM lead, and your team reads and answers it from the lead or deal.
 
+It is a channel of the **conversations** app ([frappe-conversations](https://git.zephyrex.dev/Zephyrex/frappe-conversations)),
+the CRM inbox every messaging channel shares. Conversations, leads, Communications, notifications, stored webhook
+events and the **Messages** button are the inbox's. This app receives Meta's webhooks and sends through Meta's Graph
+API. Lead creation, attachment copying and event retention are set in **Conversations Settings**.
+
 - **Inbound:** a message from someone new creates a conversation and a CRM Lead (source *Facebook Messenger*,
   named from their Messenger profile when Meta allows it). Each message is a Chat Communication on the lead, so it
   shows in the lead's Activity timeline, carries over when the lead becomes a deal, and reopens the lead under
@@ -44,11 +49,13 @@ channel), a System Manager can press **Retry** on the Failed event.
 ## Install
 
 ```sh
-bench get-app https://github.com/JamesonRGrieve/frappe-meta-messaging
+bench get-app https://git.zephyrex.dev/Zephyrex/frappe-conversations.git
+bench get-app https://git.zephyrex.dev/Zephyrex/frappe-meta-messaging.git
+bench --site <site> install-app conversations
 bench --site <site> install-app meta_messaging
 ```
 
-Requires Frappe CRM (v16).
+Requires Frappe CRM (v16) and conversations.
 
 ## Set up
 

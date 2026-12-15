@@ -4,7 +4,7 @@ name = "meta_messaging"
 authors = [
     { name = "Zephyrex Technologies Limited", email = "jameson@zephyrex.ca" }
 ]
-description = "Facebook Messenger conversations in Frappe CRM: inbound messages on leads and deals, replies, delivery and read receipts"
+description = "Messenger, Instagram and WhatsApp channels for the Frappe CRM conversations inbox"
 requires-python = ">=3.14,<3.15"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -60,7 +60,7 @@ typing-modules = ["frappe.types.DF"]
 section-order = ["future", "standard-library", "third-party", "frappe", "first-party", "local-folder"]
 
 [tool.ruff.lint.isort.sections]
-frappe = ["frappe", "erpnext", "payments", "crm", "meta_messaging"]
+frappe = ["frappe", "erpnext", "payments", "crm", "conversations", "meta_messaging"]
 
 [tool.ruff.format]
 quote-style = "double"

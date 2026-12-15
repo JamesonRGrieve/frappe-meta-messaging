@@ -1,9 +1,22 @@
 # frappe-meta-messaging — Agent Operating Guide
 
-AGPL-3.0-or-later Frappe v16 app (Python 3.14) on top of Frappe CRM (`crm`): Facebook Messenger conversations on
-CRM leads and deals, Instagram DMs to the Instagram account linked to a Page, and WhatsApp Cloud API chats with a
-business number. No fork of Frappe or CRM: a webhook endpoint, document events from CRM's own hooks, two CRM Form
-Scripts and scheduler jobs.
+AGPL-3.0-or-later Frappe v16 app (Python 3.14) on top of Frappe CRM (`crm`) and **conversations** (the shared CRM
+inbox, Zephyrex/frappe-conversations): Facebook Messenger conversations on CRM leads and deals, Instagram DMs to the
+Instagram account linked to a Page, and WhatsApp Cloud API chats with a business number. It is a channel of the
+inbox (FDM's design, 2026-12-15). The inbox owns:
+- conversations (doctype `Conversation`), Communications (`cnv_message_id`, `cnv_conversation`) and leads;
+- notifications (type `Message`);
+- stored webhook events (`Inbound Event`) with their retries and purge;
+- the Messages button, and Conversations Settings (lead creation, attachments, retention).
+
+This app owns:
+- the Meta Channel doctype and its registration (`conversation_channels` in hooks.py);
+- the webhook;
+- Meta's payloads → the inbox's `Message`s (`inbound.process`, `inbound.title`);
+- sending through the Graph API (`outbound.send`, `reply_window`, `composer`);
+- WhatsApp templates.
+
+No fork of Frappe or CRM.
 
 **Nothing has run against a live Meta app yet.** Never claim a live test. Say so in any doc or report until a
 test Page round trip (message in, lead created, reply out, echo, read receipt) has passed.
@@ -11,21 +24,21 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 ## Model
 
 - **Meta Messaging Settings** (single): App Secret and Verify Token (Password fields, filled by the pipeline from
-  OpenBao), Graph API version (`graph.DEFAULT_API_VERSION`, the version Meta's Send Messages guide uses), lead
-  creation, profile lookups, attachment copying, event retention. The Callback URL is a virtual field: the site's
+  OpenBao), Graph API version (`graph.DEFAULT_API_VERSION`, the version Meta's Send Messages guide uses), Human Agent
+  replies, profile lookups. The Callback URL is a virtual field: the site's
   own `get_url()` webhook path, never stored (FDM's screen audit, 2026-12-14).
 - **Meta Channel**: one per Page: Page ID (unique), Page access token (Password), lead owner, optional link to CRM's
   `Facebook Page` (named by Page ID, so the two must match). Optional `business` and `lead_type`: Data fields (not
   Links, so a site without crm_multi_company still installs), checked against CRM Business / CRM Lead Type when
   that app is there and refused when it isn't.
-- **Lead origin** (Frappe CRM Expansion's request for crm_multi_company's lead filter, 2026-12-10): a new lead gets
-  `crm_business`, `cmc_lead_type`, `cmc_form` ("Messenger: <Page name>") and, from a referral (an m.me link, a
-  Click-to-Messenger ad, a Get Started tap from one), `cmc_utm_campaign` (ref, else "ad <ad id>") with source
-  "facebook" and medium "messenger". Each only where `frappe.get_meta("CRM Lead").has_field(...)`; crm_multi_company
-  is never imported. The referral is kept on the Meta Conversation until its lead exists, then never changed.
-  Source: Settings → Lead Source ("Facebook Messenger" by default, created if missing), written only over an empty
-  or generic stamp ("Web Form", "Website"), never over a specific one such as "Referral" (the capturers'
-  precedence rule, Frappe Development Manager 2026-12-10). This work is in the post-r3 batch; 5135391 is the r3 pin.
+- **Lead origin** (Frappe CRM Expansion's request for crm_multi_company's lead filter, 2026-12-10): the inbox writes
+  it from the channel's `business` and `lead_type` and the conversation's origin.
+  - The form is "<platform>: <channel title>", where the title is e.g. "Test Page (Messenger)".
+  - A referral (an m.me link, a Click-to-Messenger ad, a Get Started tap from one) is passed as the message's
+    `Origin`, with campaign source "facebook" (or "instagram") and the platform as medium.
+  - The inbox keeps it on the conversation until the lead exists.
+  - The lead source is "Facebook Messenger", "Instagram" or "WhatsApp", passed as the message's `lead_source`. The
+    inbox writes it only over an empty or generic stamp.
 - **Instagram** (FDM GO 2026-12-15): a channel's optional `instagram_account_id` (unique, numeric) receives
   `"object": "instagram"` webhooks; `inbound.channel_for` returns (channel, platform) from either ID. The
   conversation's `platform` is Instagram; the profile is `name,username`; the lead source is "Instagram"
@@ -43,15 +56,14 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   change nothing. Leads get `mobile_no` "+<wa_id>" and source "WhatsApp". Outbound: free text inside 24 hours
   only; a template at any time, its parameters read from the lead or deal fields its row names, never typed text
   (`whatsapp.parameters`). No Human Agent tag on WhatsApp.
-- **Meta Conversation**: one per (channel, PSID), unique from `on_doctype_update`. Linked to a CRM Lead or Deal;
-  `last_inbound_at` drives the reply window (`window.send_mode`): 24 hours, or 7 days with Settings → Human Agent
-  Replies on, past 24 hours sent as `"messaging_type": "MESSAGE_TAG", "tag": "HUMAN_AGENT"` (Meta grants the
-  Human Agent permission per app; the setting is off by default). Relinking moves its Communications.
-- **Messages are Communications** (medium Chat), keyed by the custom field `meta_message_id` (unique) and linked by
-  `meta_conversation`. CRM's Activity timeline shows them (rendered as email cards; CRM has no tab extension point,
-  and the operator chose no fork, 2026-11-23). CRM's own Communication hooks reopen or mark leads Replied.
-- **Meta Webhook Event**: every verified POST is stored raw before processing, so nothing is lost when a job is.
-  Titled "<object/event kinds> · <channel title> · <received>" (`events.summary`, which never raises).
+- **Conversations** are the inbox's, one per (Meta Channel, PSID/IGSID/wa_id), with `platform` Messenger,
+  Instagram or WhatsApp. `last_inbound_at` drives the reply window (`outbound.reply_window`, from
+  `window.send_mode`): 24 hours, or 7 days with Settings → Human Agent Replies on. Past 24 hours a reply is sent as
+  `"messaging_type": "MESSAGE_TAG", "tag": "HUMAN_AGENT"`. Meta grants the Human Agent permission per app, and the
+  setting is off by default.
+- **Messages are the inbox's Communications** (medium Chat), keyed by Meta's message id in `cnv_message_id`.
+- **Webhook bodies** are stored raw as the inbox's Inbound Events for `Meta Channel` before processing. Each is titled
+  "<object/event kinds> · <channel title> · <received>" (`inbound.title`, from `events.summary`, which never raises).
 - **Titles** (Frappe Development Manager's run-9 review): every doctype has a `title_field` with
   `show_title_field_in_link`. A channel is "<Page name> (<platform>)", or "Page <last 4 of the Page ID>" while no
   name is entered. A person Meta won't name is "Messenger contact <last 4 of the PSID>" (`common.unknown_name`),
@@ -61,21 +73,24 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
 
 - Pure (no Frappe import), unit-tested in `tests/`, `mypy --strict`: `signature.py` (HMAC over the raw body,
   handshake), `events.py` (payload → typed events, `PayloadError` on any undocumented shape), `window.py` (24 h),
-  `render.py` (escaping, braces too: CRM's dialog HTML field fills `{{ }}` placeholders), `graph.py` (Send and
+  `render.py` (attachment labels), `graph.py` (Send and
   User Profile calls through an injectable transport; the token never appears in an error).
-- `webhook.py`: GET handshake, POST signature gate → Meta Webhook Event → queued `inbound.process_event`. Returns a
-  werkzeug `Response` (plain text), which Frappe passes through.
-- `inbound.py`: one event per savepoint (all its messages land or none); idempotent by message id; leads,
-  attachments, read receipts, CRM notifications (type `Messenger`, added by a Property Setter); `retry_pending`
-  every 5 min, `purge_events` daily; `retry_failed` behind the Failed event's Retry button (System Manager).
-- `outbound.py`: whitelisted `has_conversations`, `get_threads`, `send_message` (text, or a WhatsApp `template` row)
-  for sales roles with access to the lead or deal.
+- `webhook.py`: GET handshake; POST signature gate → `conversations.inbound.store_event("Meta Channel", body)`.
+  - A signed event is acknowledged and dropped while Meta Messaging or the inbox is off.
+  - It returns a werkzeug `Response` (plain text), which Frappe passes through.
+- `inbound.py`: the channel's `process` (payload → events → `inbound.record_message` / `record_read` /
+  `record_status` / `remember_origin`) and `title`.
+  - Lead sources: "Facebook Messenger", "Instagram", "WhatsApp".
+  - Campaign source: "facebook", or "instagram" for Instagram.
+  - WhatsApp mobile numbers are written as "+<wa_id>".
+  - Profile lookups happen only on first contact.
+  - Media is fetched by URL, or by WhatsApp media id with the token.
+  - An unknown Page raises `NotRetryable`.
+- `outbound.py`: the channel's `reply_window`, `composer` (WhatsApp templates as the `template` extra) and `send`
+  (free text, or a WhatsApp template row).
 - `whatsapp.py`: template sync (daily scheduler `sync_all_templates`) and parameter filling; `templates.py` (pure):
-  which listed templates can be sent, and filling `{{n}}`. A send and its echo can race; whichever insert comes second finds the first.
-- `crm_form_script.js` → two `CRM Form Script` records (Lead, Deal) written by `install.py` on every migrate.
-- `install.py` (after_install + after_migrate, idempotent): lead source, notification type, settings defaults, form
-  scripts. Communication's `meta_message_id` and `meta_conversation` are fixtures (`fixtures/custom_field.json`,
-  App Map rule 6), declared for the type checker in `core_fields.py` (`MetaCommunication`).
+  which listed templates can be sent, and filling `{{n}}`.
+- There are no custom fields, fixtures or form scripts of this app's own.
 
 ## Not built yet
 

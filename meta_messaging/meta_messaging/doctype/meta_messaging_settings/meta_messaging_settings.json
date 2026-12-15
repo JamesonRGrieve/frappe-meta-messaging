@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-11-23 12:00:00.000000",
- "description": "The Meta app this site receives Messenger webhooks for, and how new conversations become CRM leads.",
+ "description": "The Meta app this site receives Messenger, Instagram and WhatsApp webhooks for. Conversations and leads are the conversations app's.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -12,19 +12,12 @@
   "verify_token",
   "api_version",
   "human_agent_replies",
-  "leads_section",
-  "create_leads",
-  "lead_source",
-  "fetch_profiles",
-  "files_section",
-  "download_attachments",
-  "max_attachment_mb",
-  "keep_events_days"
+  "fetch_profiles"
  ],
  "fields": [
   {
    "default": "0",
-   "description": "Off: webhook events are acknowledged and dropped, and nothing can be sent.",
+   "description": "Off: webhook events are acknowledged and dropped, and nothing can be sent. Lead creation, attachments and event retention are in Conversations Settings.",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enabled"
@@ -70,62 +63,16 @@
    "label": "Human Agent Replies"
   },
   {
-   "fieldname": "leads_section",
-   "fieldtype": "Section Break",
-   "label": "Leads"
-  },
-  {
    "default": "1",
-   "description": "A message from someone with no conversation yet creates a CRM Lead for them. Off: the conversation waits in the Meta Conversation list for someone to link it.",
-   "fieldname": "create_leads",
-   "fieldtype": "Check",
-   "label": "Create Leads"
-  },
-  {
-   "description": "Set on install to \"Facebook Messenger\", which install creates.",
-   "fieldname": "lead_source",
-   "fieldtype": "Link",
-   "label": "Lead Source",
-   "options": "CRM Lead Source"
-  },
-  {
-   "default": "1",
-   "description": "Ask Meta for the person's first and last name. Needs Business Asset User Profile Access; without it leads are named \"Messenger <id>\".",
+   "description": "Ask Meta for a Messenger or Instagram person's name. Needs Business Asset User Profile Access; without it they are named \"Messenger contact <last 4 of their ID>\".",
    "fieldname": "fetch_profiles",
    "fieldtype": "Check",
    "label": "Fetch Names from Meta"
-  },
-  {
-   "fieldname": "files_section",
-   "fieldtype": "Section Break",
-   "label": "Files and Events"
-  },
-  {
-   "default": "1",
-   "description": "Copy received images, audio, video and files into the ERP (Meta's links expire).",
-   "fieldname": "download_attachments",
-   "fieldtype": "Check",
-   "label": "Download Attachments"
-  },
-  {
-   "default": "25",
-   "fieldname": "max_attachment_mb",
-   "fieldtype": "Int",
-   "label": "Largest Attachment (MB)",
-   "non_negative": 1
-  },
-  {
-   "default": "30",
-   "description": "Processed webhook events older than this are deleted. Failed ones are kept.",
-   "fieldname": "keep_events_days",
-   "fieldtype": "Int",
-   "label": "Keep Webhook Events (Days)",
-   "non_negative": 1
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-15 18:00:00.000000",
+ "modified": "2026-12-15 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Meta Messaging",
  "name": "Meta Messaging Settings",

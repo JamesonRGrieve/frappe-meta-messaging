@@ -2,16 +2,20 @@
 """The Messenger webhook: ``/api/method/meta_messaging.webhook.receive``.
 
 GET answers Meta's subscription handshake. POST checks the event's signature against the App Secret
-over the raw body, stores the body as a Meta Webhook Event and queues it, then answers at once: Meta
-wants a 200 within seconds and retries (then disables the webhook) otherwise. Processing is idempotent
-by message id, so Meta's retries and the scheduler's re-runs never duplicate a message."""
+over the raw body, stores the body as a conversations Inbound Event for the Meta Channel doctype and queues
+it (``conversations.inbound.store_event``), then answers at once: Meta wants a 200 within seconds and
+retries (then disables the webhook) otherwise. Processing is idempotent by message id, so Meta's retries
+and the scheduler's re-runs never duplicate a message. While Meta Messaging or the inbox is turned off, a
+signed event is acknowledged and dropped."""
 
 from __future__ import annotations
 
 from werkzeug.wrappers import Response
 
 import frappe
-from meta_messaging.common import WEBHOOK_EVENT, settings
+from conversations import inbound
+from conversations.common import settings as inbox_settings
+from meta_messaging.common import CHANNEL, settings
 from meta_messaging.signature import is_valid_signature, subscription_challenge
 
 SIGNATURE_HEADER = "X-Hub-Signature-256"
@@ -40,17 +44,6 @@ def receive() -> Response:
 	secret = config.get_password("app_secret", raise_exception=False)
 	if not is_valid_signature(secret, body, frappe.request.headers.get(SIGNATURE_HEADER)):
 		return _text("Forbidden", FORBIDDEN)
-	if not config.enabled:
-		return _text(ACK_BODY)
-
-	event = frappe.get_doc({"doctype": WEBHOOK_EVENT, "payload": body.decode("utf-8")})
-	event.insert(ignore_permissions=True)
-	frappe.enqueue(
-		"meta_messaging.inbound.process_event",
-		queue="short",
-		job_id=f"meta_messaging::{event.name}",
-		deduplicate=True,
-		enqueue_after_commit=True,
-		event_name=event.name,
-	)
+	if config.enabled and inbox_settings().enabled:
+		inbound.store_event(CHANNEL, body.decode("utf-8"))
 	return _text(ACK_BODY)
