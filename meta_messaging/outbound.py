@@ -46,7 +46,7 @@ def reply_window(conversation: Conversation) -> Window:
 	last = last_inbound(conversation)
 	open_now = send_mode(last, now_datetime(), human_agent) is not None
 	if conversation.platform == WHATSAPP and channel_templates(conversation.channel_name):
-		note = _("The 24-hour window is closed: only an approved WhatsApp template can be sent.")
+		note = _("The 24-hour window is closed: send an approved WhatsApp template.")
 	elif human_agent:
 		note = _("The 7-day human agent reply window is closed. They have to message the Page again first.")
 	else:

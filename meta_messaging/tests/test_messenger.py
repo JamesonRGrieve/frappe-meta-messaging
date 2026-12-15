@@ -456,7 +456,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(
 			origin,
 			{
-				"cmc_form": "Messenger: Test Page (Messenger)",
+				"cmc_form": "Test Page (Messenger)",
 				"cmc_utm_campaign": "spring-promo",
 				"cmc_utm_source": "facebook",
 				"cmc_utm_medium": "messenger",

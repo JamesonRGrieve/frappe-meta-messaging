@@ -283,7 +283,7 @@ class TestWhatsApp(IntegrationTestCase):
 			origin = inbox_inbound.lead_origin(conversation, message)
 		self.assertEqual(
 			(origin["cmc_form"], origin["cmc_utm_campaign"], origin["cmc_utm_source"], origin["cmc_utm_medium"]),
-			("WhatsApp: Northwind Sales (WhatsApp)", "ad 120208", "facebook", "whatsapp"),
+			("Northwind Sales (WhatsApp)", "ad 120208", "facebook", "whatsapp"),
 		)
 
 	def test_media_is_fetched_by_id_with_the_token(self) -> None:
@@ -353,8 +353,8 @@ class TestWhatsApp(IntegrationTestCase):
 		(extra,) = thread["extras"]
 		self.assertEqual(extra["fieldname"], "template")
 		self.assertEqual([o["label"] for o in extra["options"]], ["greeting (en_US)"])
-		self.assertIn("only an approved WhatsApp template can be sent", thread["html"])
-		with self.assertRaisesRegex(frappe.ValidationError, "only an approved WhatsApp template can be sent"):
+		self.assertIn("The 24-hour window is closed: send an approved WhatsApp template.", thread["html"])
+		with self.assertRaisesRegex(frappe.ValidationError, "The 24-hour window is closed: send an approved WhatsApp"):
 			test_messenger.send(str(conversation.name), "free text")
 		self.graph.answers.append(self.sent("wamid.template"))
 		test_messenger.send(str(conversation.name), template=greeting)

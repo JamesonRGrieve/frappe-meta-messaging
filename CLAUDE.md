@@ -33,7 +33,7 @@ test Page round trip (message in, lead created, reply out, echo, read receipt) h
   that app is there and refused when it isn't.
 - **Lead origin** (Frappe CRM Expansion's request for crm_multi_company's lead filter, 2026-12-10): the inbox writes
   it from the channel's `business` and `lead_type` and the conversation's origin.
-  - The form is "<platform>: <channel title>", where the title is e.g. "Test Page (Messenger)".
+  - The form is the channel's title, e.g. "Test Page (Messenger)" (FDM, 2026-12-15).
   - A referral (an m.me link, a Click-to-Messenger ad, a Get Started tap from one) is passed as the message's
     `Origin`, with campaign source "facebook" (or "instagram") and the platform as medium.
   - The inbox keeps it on the conversation until the lead exists.

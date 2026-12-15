@@ -53,9 +53,9 @@ SITE=mm.test
 DEPS=(
 	# Frappe CRM: the Zephyrex fork's zephyrex/version-16 at d338f83 (gate run 609 green; CoS GO, 2026-12-15).
 	"crm https://git.zephyrex.dev/Zephyrex/frappe-crm.git d338f8383687ebf4c874b78aa31fa77588459eae"
-	# The conversations inbox this app is a channel of, at its first gate commit (FDM, 2026-12-15: pinned test-only
+	# The conversations inbox this app is a channel of, at its gate commit 5a9e3e2 (FDM, 2026-12-15: pinned test-only
 	# until it lands on main).
-	"conversations https://git.zephyrex.dev/Zephyrex/frappe-conversations.git b7bd53f8aed1b1c103a33e58abc42b873d6d5d35"
+	"conversations https://git.zephyrex.dev/Zephyrex/frappe-conversations.git 5a9e3e2aedcf016d452c7311ad3fceaa7a5c1a6e"
 )
 # The runtime requirements the app and its DEPS declare (pyproject dependencies), which their --no-deps installs
 # leave out: one exact pin per entry at the version prod's env runs, `name==x.y.z`. Frappe CRM needs twilio==8.5.0.
