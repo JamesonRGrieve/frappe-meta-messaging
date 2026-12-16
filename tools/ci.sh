@@ -103,7 +103,7 @@ KNOWN_UPSTREAM_FAILURES=()
 # app itself before devtools holds its files. Lint fetches it over https and runs `sync_app check` on the checkout:
 # any file that differs from the reference outside this knob block fails the gate (REFERENCE_DRIFT, rc 2). The fix is
 # `python3 -m devtools.sync_app sync <checkout>` at that commit, never a hand edit.
-DEVTOOLS_REF=7e199a2810454fccdebee437c2c60e24a195889a
+DEVTOOLS_REF=981cee737b87a78ddb1a988065a72b647745f830
 # --------------------------------------------------------------------------------------------------------------------
 BENCH_DIR=/home/frappe/frappe-bench
 DB_ROOT_PASSWORD=ci-root
@@ -477,9 +477,12 @@ step ratchets
 # Python: every module the app ships and its tools, tests included, resolving frappe and erpnext from the bench's own
 # environment; then the share of public symbols with a known type (--verifytypes needs the package's py.typed).
 # types-boto3[s3] types the boto3 S3 client for apps that use it; type checking only, never installed in the bench.
+# The extra is its own package, types-boto3-s3: an image venv without it leaves every S3 client Any, so the image's
+# venv counts only with both (work_evidence's storage.client(), FDM 2026-12-15).
 TYPES=/tmp/types
 if image_pip /opt/ci/types "basedpyright==$BASEDPYRIGHT_VERSION" && image_pip /opt/ci/types "vulture==$VULTURE_VERSION" &&
-	image_pip /opt/ci/types "types-boto3==$TYPES_BOTO3_VERSION"; then
+	image_pip /opt/ci/types "types-boto3==$TYPES_BOTO3_VERSION" &&
+	/opt/ci/types/bin/pip freeze --all 2>/dev/null | grep -qi '^types-boto3-s3=='; then
 	TYPES=/opt/ci/types
 	echo "basedpyright $BASEDPYRIGHT_VERSION, vulture $VULTURE_VERSION, types-boto3 $TYPES_BOTO3_VERSION: the image's"
 else
@@ -505,7 +508,11 @@ fork_tsconfig() {
 	printf '{"extends": "%s", "include": [%s], "exclude": []}\n' "$ROOT/tools/js/tsconfig.json" "$list" > "$out"
 }
 measure basedpyright 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" --outputjson "${fork_py[@]}"
-measure verifytypes 900 $TYPES/bin/basedpyright --pythonpath "$BENCH_DIR/env/bin/python" \
+# --verifytypes reads neither --pythonpath nor the project's config: it finds the package through whichever python3
+# is first on PATH, with no project root to search. So the bench's env/bin goes first on PATH, where the app is
+# installed editable (nhw run 1227: the system python3 has no new_home_warranty, so both roots were empty and it
+# reported "No py.typed file found").
+measure verifytypes 900 env PATH="$BENCH_DIR/env/bin:$PATH" $TYPES/bin/basedpyright \
 	--verifytypes "$APP" --ignoreexternal --outputjson
 if [ -n "$UPSTREAM_BASE" ]; then
 	measure vulture 300 $TYPES/bin/vulture --min-confidence "$VULTURE_MIN_CONFIDENCE" "${fork_py[@]}"
@@ -575,7 +582,8 @@ cd /
 # No cap: an owner fixes findings only from this log (checkers never run on a desktop), and a capped printout hid
 # every regression past it (vin-storyteller run 951: none of its +32 Python findings shown). basedpyright's errors,
 # tsc's, Biome's and vulture's are printed as one list in the form `file:line: rule message`, sorted by file, then by
-# line as a number. Each message is its first line; a checker's output that does not parse is printed whole after it.
+# line as a number. Each message is its first line; a checker's output that does not parse is printed whole after it,
+# and so is verifytypes' whenever it did not read the package.
 "$BENCH_DIR/env/bin/python" - "$ROOT" "$QUALITY" <<'FINDINGS' || true
 import json, re, sys
 from pathlib import Path
@@ -612,6 +620,22 @@ for _, _, text in sorted(findings, key=lambda finding: finding[:2]):
 	print(text)
 for name, text in unparsed:
 	print(f"{name}: {text.replace(root, '')}")
+# verifytypes: its public symbol counts when it read the package. When it did not (no symbols, output that is not
+# its JSON report, or an exit other than 0 or 1), its whole output and stderr, since the cause is in them and the
+# gate log otherwise shows only "verifytypes: exit 1, 41 lines" (compliance run 1066, meta run 1064).
+status, out, err = read("verifytypes.rc").strip(), read("verifytypes.out"), read("verifytypes.err")
+try:
+	counts = json.loads(out)["typeCompleteness"]["exportedSymbolCounts"]
+	kinds = [int(counts[kind]) for kind in ("withKnownType", "withAmbiguousType", "withUnknownType")]
+except (ValueError, KeyError, TypeError):
+	kinds = []
+if status in {"0", "1"} and sum(kinds) > 0:
+	print(f"verifytypes: {sum(kinds)} public symbols: {kinds[0]} known, {kinds[1]} ambiguous, {kinds[2]} unknown type")
+	print(f"verifytypes: read {json.loads(out)['typeCompleteness'].get('moduleRootDirectory', '')}")
+elif status:
+	print(f"verifytypes: exit {status}, did not read the package; its output and stderr, whole:")
+	for text in (out + err).splitlines():
+		print(f"verifytypes: {text.replace(root, '')}")
 FINDINGS
 # type-coverage --detail's report, whole: its untyped identifiers with file, line and name (the field layout varies by
 # version, so it is printed as it is rather than parsed; webshop run 23).
@@ -757,7 +781,12 @@ if [ -n "$PURE_TESTS" ]; then
 	grep -q '^STEP_TIMEOUT ' "$LOG" && exit 10
 	# A failing pure suite never overwrites a site failure's code.
 	[ "$pure_rc" = 0 ] || { echo "PURE_TESTS_FAILED rc=$pure_rc"; [ "$rc" = 0 ] && rc=2; }
-	grep -Eq "^[1-9][0-9]* passed" "$LOG" || { echo "NO_PURE_TESTS_RAN"; rc=3; }
+	# Tests ran when pytest's last summary line counts any passed, failed or errored, in whatever order it lists them
+	# ("2 failed, 9 passed in 1.2s"; a "^N passed" match missed that and turned social_publishing run 1234's
+	# PURE_TESTS_FAILED into rc 3). Like the pure failure, it never overwrites an earlier failure's code.
+	pure_ran="$(grep -E '^(=+ )?[0-9]+ [a-z]+.* in [0-9.]+s( \([0-9:]+\))?( =+)?$' "$LOG" | tail -1 |
+		grep -Eo '[0-9]+ (passed|failed|errors?)\b' | awk '{ n += $1 } END { print n + 0 }' || true)"
+	[ "${pure_ran:-0}" -gt 0 ] || { echo "NO_PURE_TESTS_RAN"; [ "$rc" = 0 ] && rc=3; }
 fi
 # su's child is the server (bench execs into frappe's serve), so it is stopped by parent, as the desk's is below.
 pkill -P "$site_serve" || true
@@ -867,7 +896,11 @@ fi
 
 # Last: a baseline that improved, or was never seeded, fails the run (the checkout is read-only, so the owner commits
 # the printed baseline). Run after everything else so one run gives the whole baseline.
-$RATCHET final "$QUALITY/verdicts.jsonl" "$BASELINE" || [ "$rc" != 0 ] || rc=9
+# A run that already failed has partial counts (an errored test moves test_count), so its end judges nothing and
+# prints no baseline (lending f50af18 run 947 printed RATCHET_STALE test_count after 7 test errors).
+final_args=()
+[ "$rc" = 0 ] || final_args=(failed)
+$RATCHET final "$QUALITY/verdicts.jsonl" "$BASELINE" "${final_args[@]}" || [ "$rc" != 0 ] || rc=9
 if [ "${no_lock:-0}" = 1 ]; then
 	echo "RATCHET_NO_LOCK: commit this as tools/js/pnpm-lock.yaml"
 	echo "RATCHET_LOCK_BEGIN"; cat /tmp/js/pnpm-lock.yaml; echo "RATCHET_LOCK_END"

@@ -136,9 +136,12 @@ interface FrappeReportFilter {
 		| "MultiSelectList"
 		| "Autocomplete";
 	readonly options?: FrappeSelectOptions;
-	readonly default?: FrappeValue;
+	/** A MultiSelectList's default is a list (frappe.defaults.get_user_default can return one too). */
+	readonly default?: FrappeValue | readonly string[];
 	readonly reqd?: 0 | 1;
 	readonly depends_on?: string;
+	/** Help text shown under the filter. */
+	readonly description?: string;
 	readonly get_query?: FrappeQuery;
 }
 
@@ -161,18 +164,23 @@ interface FrappeReportColumn {
 
 type FrappeReportRow = Readonly<Record<string, FrappeValue>>;
 
+/** Frappe's own formatter, handed to a report's: it formats any value, row, column and row data it is given. */
+type FrappeDefaultFormatter = (value: unknown, row: unknown, column: unknown, data: unknown) => string;
+
+/** A report's formatter (query_report.js). The row data is undefined on the total row. */
 type FrappeReportFormatter = (
 	value: FrappeValue,
 	row: unknown,
 	column: FrappeReportColumn,
 	data: FrappeReportRow | undefined,
-	default_formatter: (value: FrappeValue, row: unknown, column: FrappeReportColumn, data: FrappeReportRow | undefined) => string,
+	default_formatter: FrappeDefaultFormatter,
 ) => string;
 
 interface FrappeQueryReport {
 	readonly filters: readonly FrappeReportFilter[];
 	readonly onload?: (report: FrappeReportView) => void;
-	readonly formatter?: FrappeReportFormatter;
+	/** A method, so a script may type its row data as its report's own shape ({ over?: number }). */
+	formatter?(...args: Parameters<FrappeReportFormatter>): string;
 }
 
 /** frappe.ui.Page (ui/page.js). */
@@ -267,6 +275,50 @@ interface FrappeScannerOptions {
 	readonly on_scan: (data: { readonly decodedText: string }) => void;
 }
 
+/** The File document new frappe.ui.FileUploader hands its on_success (file_uploader/FileUploader.vue). */
+interface FrappeUploadedFile {
+	readonly name: string;
+	readonly file_url: string;
+	readonly file_name: string;
+	readonly is_private: 0 | 1;
+}
+
+/** new frappe.ui.FileUploader (file_uploader/file_uploader.bundle.js); every option may be left out. */
+interface FrappeFileUploaderOptions {
+	readonly wrapper?: HTMLElement | JQuery;
+	readonly method?: string;
+	readonly doctype?: string;
+	readonly docname?: string;
+	readonly fieldname?: string;
+	readonly folder?: string;
+	readonly restrictions?: {
+		readonly max_file_size?: number;
+		readonly max_number_of_files?: number;
+		readonly allowed_file_types?: readonly string[];
+		readonly crop_image_aspect_ratio?: number;
+	};
+	readonly upload_notes?: string;
+	readonly allow_multiple?: boolean;
+	readonly as_dataurl?: boolean;
+	readonly disable_file_browser?: boolean;
+	readonly dialog_title?: string;
+	readonly attach_doc_image?: boolean;
+	readonly frm?: FrappeForm;
+	readonly make_attachments_public?: boolean;
+	readonly allow_web_link?: boolean;
+	readonly allow_take_photo?: boolean;
+	readonly allow_toggle_private?: boolean;
+	readonly allow_toggle_optimize?: boolean;
+	readonly allow_google_drive?: boolean;
+	/** Called once per uploaded file; the response is absent for a file picked from the browser. */
+	on_success?(file: FrappeUploadedFile, response?: FrappeCallResult<FrappeUploadedFile>): void;
+}
+
+interface FrappeFileUploader {
+	readonly dialog?: FrappeDialog;
+	upload_files(): Promise<unknown>;
+}
+
 /** frappe.views.calendar[doctype] (views/calendar/calendar.js). */
 interface FrappeCalendarSettings {
 	readonly field_map: Readonly<Record<string, string>>;
@@ -315,6 +367,7 @@ declare const frappe: {
 		};
 		Dialog: new (options: FrappeDialogOptions) => FrappeDialog;
 		Scanner: new (options: FrappeScannerOptions) => { readonly dialog?: FrappeDialog };
+		FileUploader: new (options?: FrappeFileUploaderOptions) => FrappeFileUploader;
 		make_app_page(options: { readonly parent: HTMLElement; readonly title: string; readonly single_column?: boolean }): FrappePage;
 	};
 	call<T>(method: string, args?: FrappeArgs): Promise<FrappeCallResult<T>>;
