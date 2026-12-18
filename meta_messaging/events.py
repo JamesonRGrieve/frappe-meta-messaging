@@ -149,7 +149,7 @@ Event = MessageEvent | DeliveryEvent | ReadEvent | ReferralEvent | StatusEvent |
 def _require(mapping: Any, key: str, where: str) -> Any:
 	if not isinstance(mapping, dict) or key not in mapping:
 		raise PayloadError(f"{where}: missing {key!r}")
-	return mapping[key]
+	return cast("dict[str, Any]", mapping)[key]
 
 
 def _id(mapping: Any, key: str, where: str) -> str:
@@ -170,12 +170,10 @@ def _attachments(raw: Any, where: str) -> tuple[Attachment, ...]:
 		return ()
 	if not isinstance(raw, list):
 		raise PayloadError(f"{where}: not a list")
-	parsed = []
-	for index, item in enumerate(raw):
+	parsed: list[Attachment] = []
+	for index, item in enumerate(cast("list[Any]", raw)):
 		kind = _require(item, "type", f"{where}[{index}]")
-		payload = item.get("payload") or {}
-		if not isinstance(payload, dict):
-			raise PayloadError(f"{where}[{index}].payload: not an object")
+		payload = _object(item.get("payload") or {}, f"{where}[{index}].payload")
 		url = payload.get("url")
 		sticker = payload.get("sticker_id")
 		parsed.append(
@@ -193,9 +191,8 @@ def _text(value: Any) -> str | None:
 
 
 def _referral(raw: Any, where: str) -> Referral:
-	if not isinstance(raw, dict):
-		raise PayloadError(f"{where}: not an object")
-	return Referral(source=_text(raw.get("source")), ref=_text(raw.get("ref")), ad_id=_text(raw.get("ad_id")))
+	data = _object(raw, where)
+	return Referral(source=_text(data.get("source")), ref=_text(data.get("ref")), ad_id=_text(data.get("ad_id")))
 
 
 def _has_psid(event: dict[str, Any]) -> bool:
@@ -204,14 +201,12 @@ def _has_psid(event: dict[str, Any]) -> bool:
 
 
 def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) -> MessageEvent:
-	message = event["message"]
-	if not isinstance(message, dict):
-		raise PayloadError(f"{where}.message: not an object")
+	message = _object(event["message"], f"{where}.message")
 	is_echo = bool(message.get("is_echo"))
 	# An echo is the Page's own message: the person is the recipient.
 	psid = _id(event, "recipient" if is_echo else "sender", where)
-	reply_to = message.get("reply_to")
-	quick_reply = message.get("quick_reply")
+	reply_to = _object_or_empty(message.get("reply_to"))
+	quick_reply = _object_or_empty(message.get("quick_reply"))
 	app_id = message.get("app_id")
 	referral = message.get("referral")
 	return MessageEvent(
@@ -222,23 +217,22 @@ def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) ->
 		is_echo=is_echo,
 		text=message.get("text"),
 		attachments=_attachments(message.get("attachments"), f"{where}.message.attachments"),
-		reply_to_mid=reply_to.get("mid") if isinstance(reply_to, dict) else None,
-		quick_reply_payload=quick_reply.get("payload") if isinstance(quick_reply, dict) else None,
+		reply_to_mid=reply_to.get("mid"),
+		quick_reply_payload=quick_reply.get("payload"),
 		app_id=str(app_id) if app_id is not None else None,
 		metadata=message.get("metadata"),
 		referral=_referral(referral, f"{where}.message.referral") if referral is not None else None,
 	)
 
 
-def _event(page_id: str, event: Any, where: str) -> Event:
-	if not isinstance(event, dict):
-		raise PayloadError(f"{where}: not an object")
+def _event(page_id: str, raw_event: Any, where: str) -> Event:
+	event = _object(raw_event, where)
 	timestamp = _int(_require(event, "timestamp", where), f"{where}.timestamp")
 	if "message" in event:
 		return _message(page_id, event, timestamp, where)
 	if "delivery" in event:
 		delivery = event["delivery"]
-		mids = _require(event, "delivery", where).get("mids") if isinstance(delivery, dict) else None
+		mids = _object_or_empty(_require(event, "delivery", where)).get("mids") if isinstance(delivery, dict) else None
 		if mids is not None and not isinstance(mids, list):
 			raise PayloadError(f"{where}.delivery.mids: not a list")
 		return DeliveryEvent(
@@ -246,13 +240,14 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 			psid=_id(event, "sender", where),
 			timestamp_ms=timestamp,
 			watermark_ms=_int(_require(delivery, "watermark", f"{where}.delivery"), f"{where}.delivery.watermark"),
-			mids=tuple(str(mid) for mid in mids or ()),
+			mids=tuple(str(mid) for mid in cast("list[Any]", mids) or ()),
 		)
 	if "read" in event:
 		read = event["read"]
 		if isinstance(read, dict) and "watermark" not in read and "mid" in read:
+			read_obj = cast("dict[str, Any]", read)
 			return ReadEvent(
-				page_id=page_id, psid=_id(event, "sender", where), timestamp_ms=timestamp, mid=str(read["mid"])
+				page_id=page_id, psid=_id(event, "sender", where), timestamp_ms=timestamp, mid=str(read_obj["mid"])
 			)
 		return ReadEvent(
 			page_id=page_id,
@@ -263,8 +258,8 @@ def _event(page_id: str, event: Any, where: str) -> Event:
 	postback = event.get("postback")
 	if "referral" in event:
 		raw, part = event["referral"], f"{where}.referral"
-	elif isinstance(postback, dict) and postback.get("referral") is not None:
-		raw, part = postback["referral"], f"{where}.postback.referral"
+	elif isinstance(postback, dict) and cast("dict[str, Any]", postback).get("referral") is not None:
+		raw, part = cast("dict[str, Any]", postback)["referral"], f"{where}.postback.referral"
 	else:
 		raw, part = None, where
 	if raw is not None and _has_psid(event):
@@ -403,21 +398,18 @@ def parse_payload(payload: Any) -> list[Event]:
 	"""Every event in a Messenger, Instagram or WhatsApp webhook payload, oldest first."""
 	if _require(payload, "object", "payload") not in OBJECTS:
 		raise PayloadError(f"payload.object: {payload['object']!r} is not one of {OBJECTS!r}")
-	entries = _require(payload, "entry", "payload")
-	if not isinstance(entries, list):
-		raise PayloadError("payload.entry: not a list")
+	entries = _list(_require(payload, "entry", "payload"), "payload.entry")
 	events: list[Event] = []
-	for index, entry in enumerate(entries):
+	for index, raw_entry in enumerate(entries):
 		where = f"entry[{index}]"
-		page_id = str(_require(entry, "id", where))
+		page_id = str(_require(raw_entry, "id", where))
+		entry = _object(raw_entry, where)
 		if payload["object"] == WHATSAPP_OBJECT:
 			events += _whatsapp(entry, where)
 			continue
 		# Standby events (another app holds the thread) are not this app's to answer; record them unhandled.
 		for key in BATCH_KEYS:
-			batch = entry.get(key) or []
-			if not isinstance(batch, list):
-				raise PayloadError(f"{where}.{key}: not a list")
+			batch = _list(entry.get(key), f"{where}.{key}")
 			for position, event in enumerate(batch):
 				parsed = _event(page_id, event, f"{where}.{key}[{position}]")
 				if key == "standby":

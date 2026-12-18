@@ -111,9 +111,9 @@ def requests_downloader(url: str, max_bytes: int, timeout: float, headers: Mappi
 	try:
 		with requests.get(url, stream=True, timeout=timeout, headers=dict(headers or {})) as reply:
 			reply.raise_for_status()
-			chunks = []
+			chunks: list[bytes] = []
 			total = 0
-			for chunk in reply.iter_content(DOWNLOAD_CHUNK_BYTES):
+			for chunk in cast("list[bytes]", reply.iter_content(DOWNLOAD_CHUNK_BYTES)):
 				total += len(chunk)
 				if total > max_bytes:
 					raise DownloadTooLarge(f"larger than {max_bytes} bytes")
@@ -141,12 +141,14 @@ def _objects(value: Any) -> list[dict[str, Any]]:
 
 
 def _error(response: Response) -> GraphError:
-	error = response.body.get("error") if isinstance(response.body, dict) else None
+	body = _object(response.body)
+	error = body.get("error")
 	if isinstance(error, dict):
+		err = cast("dict[str, Any]", error)
 		return GraphError(
-			str(error.get("message") or "Graph API error"),
-			code=error.get("code"),
-			subcode=error.get("error_subcode"),
+			str(err.get("message") or "Graph API error"),
+			code=err.get("code"),
+			subcode=err.get("error_subcode"),
 			status=response.status,
 		)
 	return GraphError(f"Graph API answered HTTP {response.status}", status=response.status)
