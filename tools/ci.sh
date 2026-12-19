@@ -52,9 +52,9 @@ SITE=mm.test
 # apps come from https://git.zephyrex.dev/Zephyrex/<repo>.git, at the commit prod runs (or the batch pins).
 DEPS=(
 	# Frappe CRM: the Zephyrex fork's zephyrex/version-16 at c56c513 (16.9.0 merge; gate PASS in FDM batch 2016).
-	"crm https://git.zephyrex.dev/Zephyrex/frappe-crm.git c56c5131f4beeb245859dc7f414ad2eef1eaba78"
+	"crm https://git.zephyrex.dev/Zephyrex/frappe-crm.git b72db7d960907223d1d38ebb6254ca3ab58a80c7"
 	# The conversations inbox this app is a channel of, at its green main.
-	"conversations https://git.zephyrex.dev/Zephyrex/frappe-conversations.git b3b5d2dc73b15593570d65dad9f86942b230376b"
+	"conversations https://git.zephyrex.dev/Zephyrex/frappe-conversations.git b4b247166ee0bc3f5b17c4f5e0122604f68ed8d5"
 )
 # The runtime requirements the app and its DEPS declare (pyproject dependencies), which their --no-deps installs
 # leave out: one exact pin per entry at the version prod's env runs, `name==x.y.z`. Frappe CRM needs twilio==8.5.0.
