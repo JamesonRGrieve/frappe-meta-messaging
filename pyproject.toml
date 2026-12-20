@@ -2,7 +2,7 @@
 [project]
 name = "meta_messaging"
 authors = [
-    { name = "Zephyrex Technologies Limited", email = "jameson@zephyrex.ca" }
+    { name = "Zephyrex Technologies Limited", email = "info@zephyrex.ca" }
 ]
 description = "Messenger, Instagram and WhatsApp channels for the Frappe CRM conversations inbox"
 requires-python = ">=3.14,<3.15"
