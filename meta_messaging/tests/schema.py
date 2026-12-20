@@ -37,7 +37,7 @@ def expected(doctype: str) -> dict[str, str]:
 	"""Field name → the DF type name its annotation must start with, from the doctype's meta. A virtual field is
 	the controller's own @property, so it stays out of the block (Frappe Development Manager, 2026-12-14)."""
 	meta = frappe.get_meta(doctype)
-	fields = {
+	fields: dict[str, str] = {
 		field.fieldname: "Literal" if field.fieldtype == "Select" else field.fieldtype.replace(" ", "")
 		for field in meta.fields
 		if (field.fieldtype not in no_value_fields or field.fieldtype in table_fields) and not field.is_virtual

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -25,6 +25,8 @@ from meta_messaging.tests import schema, test_messenger
 
 if TYPE_CHECKING:
 	from collections.abc import Mapping
+
+	from frappe.database.database import Row
 
 WABA_ID = "102290129340398"
 BODY = "Hi {{1}}, your quote is ready."
@@ -124,7 +126,7 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertEqual(stored["status"], "Processed", stored["error"])
 		return name
 
-	def row(self, doctype: str, filters: str | dict[str, object], *fields: str) -> Any:
+	def row(self, doctype: str, filters: str | dict[str, object], *fields: str) -> Row:
 		found = frappe.db.get_value(doctype, filters, list(fields), as_dict=True)
 		assert found is not None
 		return found
@@ -146,7 +148,7 @@ class TestWhatsApp(IntegrationTestCase):
 			{"messaging_product": "whatsapp", "contacts": [{"wa_id": self.wa_id}], "messages": [{"id": wamid}]},
 		)
 
-	def communication(self, wamid: str, *fields: str) -> Any:
+	def communication(self, wamid: str, *fields: str) -> Row:
 		return self.row(inbox.COMMUNICATION, {inbox.MESSAGE_ID_FIELD: wamid}, *fields)
 
 	def add_template(self, name: str, body: str, count: int, fields: str | None = None) -> str:
@@ -266,7 +268,7 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertEqual((values.mobile_no, values.source, values.first_name), (f"+{self.wa_id}", "WhatsApp", "Kerry"))
 		(message,) = test_messenger.messages(str(conversation.name))
 		self.assertEqual(message["subject"], "WhatsApp: Kerry Fisher")
-		self.assertIn("Do you ship to Calgary?", message["content"])
+		self.assertIn("Do you ship to Calgary?", cast("str", message["content"]))
 		# No profile lookup: the fake would have failed an unexpected call.
 		self.assertEqual(self.graph.calls, [])
 		title = frappe.get_all(inbox.INBOUND_EVENT, order_by="creation desc", limit=1, pluck="title")[0]
@@ -298,7 +300,7 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertTrue(self.graph.calls[-1][1].endswith("/media-1"))
 		self.assertEqual(self.graph.download_headers, [{"Authorization": f"Bearer {test_messenger.PAGE_TOKEN}"}])
 		communication = self.communication("wamid.img", "name", "content")
-		self.assertIn("this part", communication.content)
+		self.assertIn("this part", cast("str", communication.content))
 		attached = {"attached_to_doctype": inbox.COMMUNICATION, "attached_to_name": communication.name}
 		self.assertTrue(frappe.db.exists("File", attached))
 
@@ -369,7 +371,9 @@ class TestWhatsApp(IntegrationTestCase):
 				"components": [{"type": "body", "parameters": [{"type": "text", "text": "Kerry"}]}],
 			},
 		)
-		self.assertIn("Hi Kerry, your quote is ready.", self.communication("wamid.template", "content").content)
+		self.assertIn(
+			"Hi Kerry, your quote is ready.", cast("str", self.communication("wamid.template", "content").content)
+		)
 
 	def test_template_parameters_come_from_the_lead_or_are_refused(self) -> None:
 		unmapped = self.add_template("unmapped", BODY, 1)

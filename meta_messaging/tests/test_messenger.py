@@ -14,7 +14,7 @@ import json
 import secrets
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -105,7 +105,7 @@ def configure(doctype: str, **values: object) -> None:
 	frappe.clear_cache(doctype=doctype)
 
 
-def deliver(payload: dict[str, Any] | str) -> str:
+def deliver(payload: dict[str, object] | str) -> str:
 	"""A webhook body stored as the inbox's Inbound Event for Meta Channel and processed now."""
 	body = payload if isinstance(payload, str) else json.dumps(payload)
 	event = frappe.get_doc({"doctype": inbox.INBOUND_EVENT, "channel": common.CHANNEL, "payload": body})
@@ -114,11 +114,11 @@ def deliver(payload: dict[str, Any] | str) -> str:
 	return str(event.name)
 
 
-def event_state(name: str) -> dict[str, Any]:
+def event_state(name: str) -> dict[str, object]:
 	return dict(frappe.db.get_value(inbox.INBOUND_EVENT, name, ["status", "error", "title"], as_dict=True) or {})
 
 
-def messages(conversation: str) -> list[dict[str, Any]]:
+def messages(conversation: str) -> list[dict[str, object]]:
 	return [
 		dict(row)
 		for row in frappe.get_all(
@@ -178,7 +178,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	# ------------------------------------------------------------ helpers
 
-	def payload(self, *events: dict[str, Any]) -> dict[str, Any]:
+	def payload(self, *events: Mapping[str, object]) -> dict[str, object]:
 		return {
 			"object": "page",
 			"entry": [{"id": self.page_id, "time": ms(now_datetime()), "messaging": list(events)}],
@@ -186,7 +186,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	def text_event(
 		self, text: str | None, mid: str | None = None, at: datetime | None = None, psid: str | None = None
-	) -> dict[str, Any]:
+	) -> dict[str, object]:
 		return {
 			"sender": {"id": psid or self.psid},
 			"recipient": {"id": self.page_id},
@@ -194,7 +194,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"mid": mid or f"m_{new_id()}", "text": text},
 		}
 
-	def echo(self, mid: str, text: str) -> dict[str, Any]:
+	def echo(self, mid: str, text: str) -> dict[str, object]:
 		return {
 			"sender": {"id": self.page_id},
 			"recipient": {"id": self.psid},
@@ -202,10 +202,10 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"is_echo": True, "app_id": 26390203743090, "mid": mid, "text": text},
 		}
 
-	def processed(self, payload: dict[str, Any]) -> str:
+	def processed(self, payload: dict[str, object]) -> str:
 		name = deliver(payload)
 		state = event_state(name)
-		self.assertEqual(state["status"], "Processed", state["error"])
+		self.assertEqual(state["status"], "Processed", cast("str", state["error"]))
 		return name
 
 	def profile(self, first: str = "Ada", last: str = "Lovelace") -> None:
@@ -302,7 +302,7 @@ class TestMetaMessaging(IntegrationTestCase):
 
 	def test_event_titles(self) -> None:
 		stranger = self.payload(self.text_event("hi"))
-		stranger["entry"][0]["id"] = "42"
+		cast("list[dict[str, object]]", stranger["entry"])[0]["id"] = "42"
 		self.assertEqual(inbound.title(json.dumps(stranger)), "page/message · 42")
 		self.assertEqual(inbound.title("not json"), "unreadable · no Page")
 		self.assertEqual(inbound.title(json.dumps(self.payload())), "page · Test Page (Messenger)")
@@ -335,7 +335,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			("Received", "Chat", mid),
 		)
 		self.assertEqual(message["subject"], "Messenger: Ada Lovelace")
-		self.assertIn("&lt;b&gt;ship&lt;/b&gt;", message["content"])
+		self.assertIn("&lt;b&gt;ship&lt;/b&gt;", cast("str", message["content"]))
 		# The profile was asked for with the Page token.
 		self.assertEqual(self.graph.calls[0][2]["access_token"], PAGE_TOKEN)
 
@@ -344,10 +344,11 @@ class TestMetaMessaging(IntegrationTestCase):
 
 		self.profile()
 		self.processed(self.payload(self.text_event("timeline check")))
-		activities = cast("list[dict[str, Any]]", get_activities(str(self.require().reference_name))[0])
+		activities = cast("list[dict[str, object]]", get_activities(str(self.require().reference_name))[0])
 		self.assertTrue(
 			any(
-				a.get("activity_type") == "communication" and "timeline check" in (a["data"]["content"] or "")
+				a.get("activity_type") == "communication"
+				and "timeline check" in (cast("dict[str, str | None]", a["data"])["content"] or "")
 				for a in activities
 			)
 		)
@@ -377,7 +378,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		received, sent = messages(str(self.require().name))
 		self.assertEqual((received["sent_or_received"], sent["sent_or_received"]), ("Received", "Sent"))
 		self.assertEqual(sent["sender_full_name"], "Page (Meta inbox)")
-		self.assertIn("answered in Meta", sent["content"])
+		self.assertIn("answered in Meta", cast("str", sent["content"]))
 
 	def test_attachment_copied_from_its_url_and_labels_kept(self) -> None:
 		self.profile()
@@ -401,23 +402,23 @@ class TestMetaMessaging(IntegrationTestCase):
 			fields=["file_url", "is_private"],
 		)
 		self.assertTrue(file.get("is_private"))
-		self.assertIn(str(file.get("file_url")), message["content"])
-		self.assertIn("<p>[Sticker]</p>", message["content"])
-		self.assertIn("<p>[Shared reel]</p>", message["content"])
+		self.assertIn(str(file.get("file_url")), cast("str", message["content"]))
+		self.assertIn("<p>[Sticker]</p>", cast("str", message["content"]))
+		self.assertIn("<p>[Shared reel]</p>", cast("str", message["content"]))
 		self.assertEqual(self.graph.download_headers, [{}])
 
 	def test_unknown_page_fails_the_event_at_once(self) -> None:
 		payload = self.payload(self.text_event("lost"))
-		payload["entry"][0]["id"] = new_id()
+		cast("list[dict[str, object]]", payload["entry"])[0]["id"] = new_id()
 		state = event_state(deliver(payload))
 		self.assertEqual(state["status"], "Failed")
-		self.assertIn("No enabled Meta Channel", state["error"])
+		self.assertIn("No enabled Meta Channel", cast("str", state["error"]))
 
 	def test_graph_failure_that_is_not_meta_leaves_the_event_pending(self) -> None:
 		"""Nothing answers the profile lookup, so the fake transport fails the way a broken network would."""
 		state = event_state(deliver(self.payload(self.text_event("no answer"))))
 		self.assertEqual(state["status"], "Pending")
-		self.assertIn("unexpected Graph call", state["error"])
+		self.assertIn("unexpected Graph call", cast("str", state["error"]))
 
 	def test_read_receipt_marks_sent_messages_read(self) -> None:
 		conversation = self.started()
@@ -449,7 +450,11 @@ class TestMetaMessaging(IntegrationTestCase):
 	def test_message_from_an_ad_gives_the_conversation_its_origin(self) -> None:
 		self.profile()
 		event = self.text_event("Is this still on?")
-		event["message"]["referral"] = {"ref": "spring-promo", "ad_id": "6045246247433", "source": "ADS"}
+		cast("dict[str, object]", event["message"])["referral"] = {
+			"ref": "spring-promo",
+			"ad_id": "6045246247433",
+			"source": "ADS",
+		}
 		self.processed(self.payload(event))
 		conversation = self.require()
 		self.assertEqual(
@@ -475,7 +480,7 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.profile()
 		at = now_datetime()
 
-		def referral(seconds: int, **body: Any) -> dict[str, Any]:
+		def referral(seconds: int, **body: object) -> dict[str, object]:
 			return {
 				"sender": {"id": self.psid},
 				"recipient": {"id": self.page_id},
@@ -596,13 +601,13 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.channel.save(ignore_permissions=True)
 		return account
 
-	def instagram_payload(self, account: str, *events: dict[str, Any]) -> dict[str, Any]:
+	def instagram_payload(self, account: str, *events: Mapping[str, object]) -> dict[str, object]:
 		return {
 			"object": "instagram",
 			"entry": [{"id": account, "time": ms(now_datetime()), "messaging": list(events)}],
 		}
 
-	def instagram_event(self, account: str, igsid: str, text: str, mid: str) -> dict[str, Any]:
+	def instagram_event(self, account: str, igsid: str, text: str, mid: str) -> dict[str, object]:
 		return {
 			"sender": {"id": igsid},
 			"recipient": {"id": account},
@@ -610,7 +615,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"mid": mid, "text": text},
 		}
 
-	def instagram_read(self, account: str, igsid: str, mid: str) -> dict[str, Any]:
+	def instagram_read(self, account: str, igsid: str, mid: str) -> dict[str, object]:
 		return {
 			"sender": {"id": igsid},
 			"recipient": {"id": account},
@@ -673,5 +678,6 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.assertEqual(inbound.origin(None, common.INSTAGRAM), None)
 		stranger = deliver(self.instagram_payload("42", self.instagram_event("42", new_id(), "hi", "ig_4")))
 		self.assertIn(
-			"No enabled Meta Channel for Page, Instagram account or WhatsApp number 42", event_state(stranger)["error"]
+			"No enabled Meta Channel for Page, Instagram account or WhatsApp number 42",
+			cast("str", event_state(stranger)["error"]),
 		)
