@@ -357,7 +357,8 @@ class TestWhatsApp(IntegrationTestCase):
 		self.assertFalse(thread["can_reply"])
 		(extra,) = thread["extras"]
 		self.assertEqual(extra["fieldname"], "template")
-		self.assertEqual([o["label"] for o in extra["options"]], ["greeting (en_US)"])
+		options = cast("list[dict[str, str]]", extra["options"])
+		self.assertEqual([o["label"] for o in options], ["greeting (en_US)"])
 		self.assertIn("The 24-hour window is closed: send an approved WhatsApp template.", thread["html"])
 		with self.assertRaisesRegex(frappe.ValidationError, "The 24-hour window is closed: send an approved WhatsApp"):
 			test_messenger.send(str(conversation.name), "free text")
