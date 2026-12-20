@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, cast
+
+from meta_messaging.jsonshape import is_list, is_object
 
 APPROVED = "APPROVED"
 NAMED = "NAMED"
@@ -30,24 +31,24 @@ class Template:
 	body: str
 
 
-def _objects(value: Any) -> list[dict[str, Any]]:
+def _objects(value: object) -> list[dict[str, object]]:
 	"""The JSON objects in a list (a template's components, a component's buttons); anything else is skipped."""
-	items = cast("list[Any]", value) if isinstance(value, list) else []
-	return [cast("dict[str, Any]", item) for item in items if isinstance(item, dict)]
+	items = value if is_list(value) else []
+	return [item for item in items if is_object(item)]
 
 
-def _upper(part: dict[str, Any], key: str, default: str = "") -> str:
+def _upper(part: dict[str, object], key: str, default: str = "") -> str:
 	return str(part.get(key) or default).upper()
 
 
-def _component(raw: dict[str, Any], kind: str) -> dict[str, Any]:
+def _component(raw: dict[str, object], kind: str) -> dict[str, object]:
 	for component in _objects(raw.get("components")):
 		if _upper(component, "type") == kind:
 			return component
 	return {}
 
 
-def _needs_other_values(raw: dict[str, Any]) -> bool:
+def _needs_other_values(raw: dict[str, object]) -> bool:
 	"""A part other than the body that would need a value at send time."""
 	for component in _objects(raw.get("components")):
 		kind = _upper(component, "type")
@@ -63,9 +64,9 @@ def _needs_other_values(raw: dict[str, Any]) -> bool:
 	return False
 
 
-def sendable(raw: Any) -> Template | None:
+def sendable(raw: object) -> Template | None:
 	"""The template, if this app can send it."""
-	template = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+	template = raw if is_object(raw) else {}
 	if template.get("status") != APPROVED or not template.get("name") or not template.get("language"):
 		return None
 	if _upper(template, "parameter_format") == NAMED or _needs_other_values(template):

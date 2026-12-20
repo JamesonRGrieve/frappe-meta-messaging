@@ -37,7 +37,9 @@ when failed, ``errors[]`` with a ``title``). Other change fields come back unhan
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import TypedDict, cast
+
+from meta_messaging.jsonshape import is_list, is_object
 
 MESSENGER_OBJECT = "page"
 INSTAGRAM_OBJECT = "instagram"
@@ -146,34 +148,34 @@ class UnhandledEvent:
 Event = MessageEvent | DeliveryEvent | ReadEvent | ReferralEvent | StatusEvent | UnhandledEvent
 
 
-def _require(mapping: Any, key: str, where: str) -> Any:
-	if not isinstance(mapping, dict) or key not in mapping:
+def _require(mapping: object, key: str, where: str) -> object:
+	if not is_object(mapping) or key not in mapping:
 		raise PayloadError(f"{where}: missing {key!r}")
-	return cast("dict[str, Any]", mapping)[key]
+	return mapping[key]
 
 
-def _id(mapping: Any, key: str, where: str) -> str:
+def _id(mapping: object, key: str, where: str) -> str:
 	value = _require(_require(mapping, key, where), "id", f"{where}.{key}")
 	if not isinstance(value, str | int) or value == "":
 		raise PayloadError(f"{where}.{key}.id: not an id")
 	return str(value)
 
 
-def _int(value: Any, where: str) -> int:
+def _int(value: object, where: str) -> int:
 	if isinstance(value, bool) or not isinstance(value, int | float):
 		raise PayloadError(f"{where}: not a number")
 	return int(value)
 
 
-def _attachments(raw: Any, where: str) -> tuple[Attachment, ...]:
+def _attachments(raw: object, where: str) -> tuple[Attachment, ...]:
 	if raw is None:
 		return ()
-	if not isinstance(raw, list):
+	if not is_list(raw):
 		raise PayloadError(f"{where}: not a list")
 	parsed: list[Attachment] = []
-	for index, item in enumerate(cast("list[Any]", raw)):
+	for index, item in enumerate(raw):
 		kind = _require(item, "type", f"{where}[{index}]")
-		payload = _object(item.get("payload") or {}, f"{where}[{index}].payload")
+		payload = _object(cast("dict[str, object]", item).get("payload") or {}, f"{where}[{index}].payload")
 		url = payload.get("url")
 		sticker = payload.get("sticker_id")
 		parsed.append(
@@ -186,27 +188,43 @@ def _attachments(raw: Any, where: str) -> tuple[Attachment, ...]:
 	return tuple(parsed)
 
 
-def _text(value: Any) -> str | None:
+def _text(value: object) -> str | None:
 	return None if value is None or value == "" else str(value)
 
 
-def _referral(raw: Any, where: str) -> Referral:
+def _referral(raw: object, where: str) -> Referral:
 	data = _object(raw, where)
 	return Referral(source=_text(data.get("source")), ref=_text(data.get("ref")), ad_id=_text(data.get("ad_id")))
 
 
-def _has_psid(event: dict[str, Any]) -> bool:
+def _has_psid(event: dict[str, object]) -> bool:
 	sender = event.get("sender")
-	return isinstance(sender, dict) and "id" in sender
+	return is_object(sender) and "id" in sender
 
 
-def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) -> MessageEvent:
+class _MessengerMessage(TypedDict, total=False):
+	"""The parts of a Messenger or Instagram ``message`` that are copied through as the text they are."""
+
+	text: str
+	metadata: str
+
+
+class _ReplyTo(TypedDict, total=False):
+	mid: str
+
+
+class _QuickReply(TypedDict, total=False):
+	payload: str
+
+
+def _message(page_id: str, event: dict[str, object], timestamp: int, where: str) -> MessageEvent:
 	message = _object(event["message"], f"{where}.message")
 	is_echo = bool(message.get("is_echo"))
 	# An echo is the Page's own message: the person is the recipient.
 	psid = _id(event, "recipient" if is_echo else "sender", where)
-	reply_to = _object_or_empty(message.get("reply_to"))
-	quick_reply = _object_or_empty(message.get("quick_reply"))
+	texts: _MessengerMessage = cast("_MessengerMessage", message)
+	reply_to: _ReplyTo = cast("_ReplyTo", _object_or_empty(message.get("reply_to")))
+	quick_reply: _QuickReply = cast("_QuickReply", _object_or_empty(message.get("quick_reply")))
 	app_id = message.get("app_id")
 	referral = message.get("referral")
 	return MessageEvent(
@@ -215,37 +233,37 @@ def _message(page_id: str, event: dict[str, Any], timestamp: int, where: str) ->
 		timestamp_ms=timestamp,
 		mid=str(_require(message, "mid", f"{where}.message")),
 		is_echo=is_echo,
-		text=message.get("text"),
+		text=texts.get("text"),
 		attachments=_attachments(message.get("attachments"), f"{where}.message.attachments"),
 		reply_to_mid=reply_to.get("mid"),
 		quick_reply_payload=quick_reply.get("payload"),
 		app_id=str(app_id) if app_id is not None else None,
-		metadata=message.get("metadata"),
+		metadata=texts.get("metadata"),
 		referral=_referral(referral, f"{where}.message.referral") if referral is not None else None,
 	)
 
 
-def _event(page_id: str, raw_event: Any, where: str) -> Event:
+def _event(page_id: str, raw_event: object, where: str) -> Event:
 	event = _object(raw_event, where)
 	timestamp = _int(_require(event, "timestamp", where), f"{where}.timestamp")
 	if "message" in event:
 		return _message(page_id, event, timestamp, where)
 	if "delivery" in event:
 		delivery = event["delivery"]
-		mids = _object_or_empty(_require(event, "delivery", where)).get("mids") if isinstance(delivery, dict) else None
-		if mids is not None and not isinstance(mids, list):
+		mids = _object_or_empty(_require(event, "delivery", where)).get("mids") if is_object(delivery) else None
+		if mids is not None and not is_list(mids):
 			raise PayloadError(f"{where}.delivery.mids: not a list")
 		return DeliveryEvent(
 			page_id=page_id,
 			psid=_id(event, "sender", where),
 			timestamp_ms=timestamp,
 			watermark_ms=_int(_require(delivery, "watermark", f"{where}.delivery"), f"{where}.delivery.watermark"),
-			mids=tuple(str(mid) for mid in cast("list[Any]", mids) or ()),
+			mids=tuple(str(mid) for mid in cast("list[object]", mids) or ()),
 		)
 	if "read" in event:
 		read = event["read"]
-		if isinstance(read, dict) and "watermark" not in read and "mid" in read:
-			read_obj = cast("dict[str, Any]", read)
+		if is_object(read) and "watermark" not in read and "mid" in read:
+			read_obj = read
 			return ReadEvent(
 				page_id=page_id, psid=_id(event, "sender", where), timestamp_ms=timestamp, mid=str(read_obj["mid"])
 			)
@@ -258,8 +276,8 @@ def _event(page_id: str, raw_event: Any, where: str) -> Event:
 	postback = event.get("postback")
 	if "referral" in event:
 		raw, part = event["referral"], f"{where}.referral"
-	elif isinstance(postback, dict) and cast("dict[str, Any]", postback).get("referral") is not None:
-		raw, part = cast("dict[str, Any]", postback)["referral"], f"{where}.postback.referral"
+	elif is_object(postback) and postback.get("referral") is not None:
+		raw, part = postback["referral"], f"{where}.postback.referral"
 	else:
 		raw, part = None, where
 	if raw is not None and _has_psid(event):
@@ -270,42 +288,42 @@ def _event(page_id: str, raw_event: Any, where: str) -> Event:
 	return UnhandledEvent(page_id=page_id, timestamp_ms=timestamp, kinds=kinds)
 
 
-def _seconds(value: Any, where: str) -> int:
+def _seconds(value: object, where: str) -> int:
 	"""WhatsApp's timestamps: epoch seconds, sent as a string of digits."""
 	if isinstance(value, str) and value.isdigit():
 		return int(value)
 	return _int(value, where)
 
 
-def _list(value: Any, where: str) -> list[Any]:
+def _list(value: object, where: str) -> list[object]:
 	if value is None:
 		return []
-	if not isinstance(value, list):
+	if not is_list(value):
 		raise PayloadError(f"{where}: not a list")
-	return cast("list[Any]", value)
+	return value
 
 
-def _object(value: Any, where: str) -> dict[str, Any]:
-	if not isinstance(value, dict):
+def _object(value: object, where: str) -> dict[str, object]:
+	if not is_object(value):
 		raise PayloadError(f"{where}: not an object")
-	return cast("dict[str, Any]", value)
+	return value
 
 
-def _array(value: Any) -> list[Any]:
+def _array(value: object) -> list[object]:
 	"""An optional list: the list, or an empty one when it is missing or not a list."""
-	if isinstance(value, list):
-		return cast("list[Any]", value)
+	if is_list(value):
+		return value
 	return []
 
 
-def _object_or_empty(value: Any) -> dict[str, Any]:
+def _object_or_empty(value: object) -> dict[str, object]:
 	"""An optional part: the object, or an empty one when it is missing or not an object."""
-	if isinstance(value, dict):
-		return cast("dict[str, Any]", value)
+	if is_object(value):
+		return value
 	return {}
 
 
-def _whatsapp_part(message: dict[str, Any], kind: str) -> tuple[str | None, tuple[Attachment, ...]]:
+def _whatsapp_part(message: dict[str, object], kind: str) -> tuple[str | None, tuple[Attachment, ...]]:
 	"""A WhatsApp message's text and attachments, from the part its type names."""
 	part = _object_or_empty(message.get(kind))
 	if kind == "text":
@@ -322,7 +340,7 @@ def _whatsapp_part(message: dict[str, Any], kind: str) -> tuple[str | None, tupl
 	return None, (Attachment(type=kind),)
 
 
-def _whatsapp_referral(raw: Any, where: str) -> Referral | None:
+def _whatsapp_referral(raw: object, where: str) -> Referral | None:
 	if raw is None:
 		return None
 	referral = _object(raw, where)
@@ -330,7 +348,7 @@ def _whatsapp_referral(raw: Any, where: str) -> Referral | None:
 	return Referral(source="ADS" if ad else _text(referral.get("source_type")), ad_id=_text(referral.get("source_id")))
 
 
-def _whatsapp_message(phone_id: str, raw: Any, names: dict[str, str], where: str) -> MessageEvent:
+def _whatsapp_message(phone_id: str, raw: object, names: dict[str, str], where: str) -> MessageEvent:
 	message = _object(raw, where)
 	wa_id = str(_require(message, "from", where))
 	kind = str(_require(message, "type", where))
@@ -349,7 +367,7 @@ def _whatsapp_message(phone_id: str, raw: Any, names: dict[str, str], where: str
 	)
 
 
-def _whatsapp_status(phone_id: str, raw: Any, where: str) -> StatusEvent:
+def _whatsapp_status(phone_id: str, raw: object, where: str) -> StatusEvent:
 	status = _object(raw, where)
 	errors = _array(status.get("errors"))
 	first = _object_or_empty(errors[0] if errors else None)
@@ -363,7 +381,7 @@ def _whatsapp_status(phone_id: str, raw: Any, where: str) -> StatusEvent:
 	)
 
 
-def _contact_names(contacts: list[Any]) -> dict[str, str]:
+def _contact_names(contacts: list[object]) -> dict[str, str]:
 	"""WhatsApp ID → the name the person's profile gives, for the contacts that have one."""
 	names: dict[str, str] = {}
 	for raw in contacts:
@@ -374,7 +392,7 @@ def _contact_names(contacts: list[Any]) -> dict[str, str]:
 	return names
 
 
-def _whatsapp(entry: dict[str, Any], where: str) -> list[Event]:
+def _whatsapp(entry: dict[str, object], where: str) -> list[Event]:
 	"""The events in one WhatsApp entry's changes."""
 	events: list[Event] = []
 	for index, raw in enumerate(_list(entry.get("changes"), f"{where}.changes")):
@@ -394,17 +412,18 @@ def _whatsapp(entry: dict[str, Any], where: str) -> list[Event]:
 	return events
 
 
-def parse_payload(payload: Any) -> list[Event]:
+def parse_payload(payload: object) -> list[Event]:
 	"""Every event in a Messenger, Instagram or WhatsApp webhook payload, oldest first."""
-	if _require(payload, "object", "payload") not in OBJECTS:
-		raise PayloadError(f"payload.object: {payload['object']!r} is not one of {OBJECTS!r}")
+	kind = _require(payload, "object", "payload")
+	if kind not in OBJECTS:
+		raise PayloadError(f"payload.object: {kind!r} is not one of {OBJECTS!r}")
 	entries = _list(_require(payload, "entry", "payload"), "payload.entry")
 	events: list[Event] = []
 	for index, raw_entry in enumerate(entries):
 		where = f"entry[{index}]"
 		page_id = str(_require(raw_entry, "id", where))
 		entry = _object(raw_entry, where)
-		if payload["object"] == WHATSAPP_OBJECT:
+		if kind == WHATSAPP_OBJECT:
 			events += _whatsapp(entry, where)
 			continue
 		# Standby events (another app holds the thread) are not this app's to answer; record them unhandled.
@@ -418,9 +437,9 @@ def parse_payload(payload: Any) -> list[Event]:
 	return sorted(events, key=lambda e: e.timestamp_ms)
 
 
-def _whatsapp_changes(changes: Any) -> list[tuple[str | None, dict[str, Any]]]:
+def _whatsapp_changes(changes: object) -> list[tuple[str | None, dict[str, object]]]:
 	"""Each WhatsApp change's phone number ID (if it names one) and value, skipping what isn't an object."""
-	found: list[tuple[str | None, dict[str, Any]]] = []
+	found: list[tuple[str | None, dict[str, object]]] = []
 	for change in _array(changes):
 		value = _object_or_empty(_object_or_empty(change).get("value"))
 		if not value:
@@ -430,19 +449,19 @@ def _whatsapp_changes(changes: Any) -> list[tuple[str | None, dict[str, Any]]]:
 	return found
 
 
-def summary(payload: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+def summary(payload: object) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 	"""A payload's object, Page IDs and event kinds, for a stored event's label. Never raises: a payload
 	``parse_payload`` refuses is still stored, and still gets a label."""
 	body = _object_or_empty(payload)
 	pages: list[str] = []
 	kinds: set[str] = set()
 	for raw in _array(body.get("entry")):
-		if not isinstance(raw, dict):
+		if not is_object(raw):
 			continue
 		entry = _object_or_empty(raw)
 		# A WhatsApp entry is named by its business account; its changes name the phone number, the channel's key.
 		changes = entry.get("changes")
-		if "id" in entry and str(entry["id"]) not in pages and not isinstance(changes, list):
+		if "id" in entry and str(entry["id"]) not in pages and not is_list(changes):
 			pages.append(str(entry["id"]))
 		for phone_id, value in _whatsapp_changes(changes):
 			if phone_id and phone_id not in pages:
@@ -450,6 +469,6 @@ def summary(payload: Any) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 			kinds.update(key for key in WHATSAPP_CHANGE_KINDS if value.get(key))
 		for key in BATCH_KEYS:
 			for event in _array(entry.get(key)):
-				if isinstance(event, dict):
+				if is_object(event):
 					kinds.update(name for name in _object_or_empty(event) if name not in ENVELOPE_KEYS)
 	return str(body.get("object") or ""), tuple(pages), tuple(sorted(kinds))

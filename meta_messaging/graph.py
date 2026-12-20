@@ -26,7 +26,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TypedDict, cast
+
+from meta_messaging.jsonshape import is_list, is_object
 
 GRAPH_BASE_URL = "https://graph.facebook.com"
 # The version Meta's Send Messages guide uses in its examples (checked 2026-11-23).
@@ -44,10 +46,10 @@ SENDABLE_ATTACHMENT_TYPES = frozenset({"image", "audio", "video", "file"})
 @dataclass(frozen=True)
 class Response:
 	status: int
-	body: Any  # parsed JSON
+	body: object  # parsed JSON
 
 
-Transport = Callable[[str, str, Mapping[str, str], Mapping[str, Any] | None, float], Response]
+Transport = Callable[[str, str, Mapping[str, str], Mapping[str, object] | None, float], Response]
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,7 @@ class SendResult:
 
 
 def requests_transport(
-	method: str, url: str, params: Mapping[str, str], body: Mapping[str, Any] | None, timeout: float
+	method: str, url: str, params: Mapping[str, str], body: Mapping[str, object] | None, timeout: float
 ) -> Response:
 	import requests
 
@@ -123,28 +125,36 @@ def requests_downloader(url: str, max_bytes: int, timeout: float, headers: Mappi
 		raise GraphError(f"Could not download the attachment ({type(error).__name__})") from None
 
 
-def _object(value: Any) -> dict[str, Any]:
+def _object(value: object) -> dict[str, object]:
 	"""A JSON object from a Graph reply, or an empty one when the part is missing or not an object."""
-	if isinstance(value, dict):
-		return cast("dict[str, Any]", value)
+	if is_object(value):
+		return value
 	return {}
 
 
-def _items(value: Any) -> list[Any]:
+def _items(value: object) -> list[object]:
 	"""A JSON list from a Graph reply, or an empty one when the part is missing or not a list."""
-	return cast("list[Any]", value) if isinstance(value, list) else []
+	return value if is_list(value) else []
 
 
-def _objects(value: Any) -> list[dict[str, Any]]:
+def _objects(value: object) -> list[dict[str, object]]:
 	"""The JSON objects in a Graph reply's list; anything else is skipped."""
-	return [_object(item) for item in _items(value) if isinstance(item, dict)]
+	return [_object(item) for item in _items(value) if is_object(item)]
+
+
+class _ErrorBody(TypedDict, total=False):
+	"""The ``error`` object of a failed Graph reply (Meta's Error Codes reference)."""
+
+	message: str
+	code: int
+	error_subcode: int
 
 
 def _error(response: Response) -> GraphError:
 	body = _object(response.body)
 	error = body.get("error")
-	if isinstance(error, dict):
-		err = cast("dict[str, Any]", error)
+	if is_object(error):
+		err: _ErrorBody = cast("_ErrorBody", error)
 		return GraphError(
 			str(err.get("message") or "Graph API error"),
 			code=err.get("code"),
@@ -174,12 +184,12 @@ class GraphClient:
 		path: str,
 		token: str,
 		params: Mapping[str, str] | None = None,
-		body: Mapping[str, Any] | None = None,
-	) -> Any:
+		body: Mapping[str, object] | None = None,
+	) -> object:
 		response = self.transport(
 			method, self.url(path), {**(params or {}), "access_token": token}, body, REQUEST_TIMEOUT_S
 		)
-		if response.status >= 400 or (isinstance(response.body, dict) and "error" in response.body):
+		if response.status >= 400 or "error" in _object(response.body):
 			raise _error(response)
 		return response.body
 
@@ -188,12 +198,12 @@ class GraphClient:
 		page_id: str,
 		token: str,
 		psid: str,
-		message: Mapping[str, Any],
+		message: Mapping[str, object],
 		reply_to_mid: str | None = None,
 		tag: str | None = None,
 	) -> SendResult:
 		"""Send one message; with ``tag`` (e.g. ``HUMAN_AGENT``) it goes out as a tagged message."""
-		body: dict[str, Any] = {
+		body: dict[str, object] = {
 			"recipient": {"id": psid},
 			"messaging_type": TAGGED_MESSAGING_TYPE if tag else RESPONSE_MESSAGING_TYPE,
 			"message": dict(message),
@@ -229,12 +239,12 @@ class GraphClient:
 
 	# ------------------------------------------------------------ WhatsApp Cloud API
 
-	def send_whatsapp(self, phone_id: str, token: str, to: str, message: Mapping[str, Any]) -> SendResult:
+	def send_whatsapp(self, phone_id: str, token: str, to: str, message: Mapping[str, object]) -> SendResult:
 		"""Send one WhatsApp message (``message`` carries ``type`` and its part)."""
 		body = {"messaging_product": WHATSAPP_PRODUCT, "recipient_type": "individual", "to": to, **message}
 		result = _object(self._call("POST", f"{phone_id}/messages", token, body=body))
 		messages = _items(result.get("messages"))
-		if not messages or not isinstance(messages[0], dict):
+		if not messages or not is_object(messages[0]):
 			raise GraphError("The Graph API accepted the message but returned no message id")
 		contacts = _items(result.get("contacts"))
 		contact = _object(contacts[0] if contacts else None)
@@ -243,7 +253,7 @@ class GraphClient:
 	def send_whatsapp_text(
 		self, phone_id: str, token: str, to: str, text: str, reply_to_mid: str | None = None
 	) -> SendResult:
-		message: dict[str, Any] = {"type": "text", "text": {"body": text}}
+		message: dict[str, object] = {"type": "text", "text": {"body": text}}
 		if reply_to_mid:
 			message["context"] = {"message_id": reply_to_mid}
 		return self.send_whatsapp(phone_id, token, to, message)
@@ -252,20 +262,20 @@ class GraphClient:
 		self, phone_id: str, token: str, to: str, name: str, language: str, parameters: Sequence[str] = ()
 	) -> SendResult:
 		"""Send an approved template, its body's ``{{1}}``.. filled with ``parameters`` in order."""
-		template: dict[str, Any] = {"name": name, "language": {"code": language}}
+		template: dict[str, object] = {"name": name, "language": {"code": language}}
 		if parameters:
 			template["components"] = [
 				{"type": "body", "parameters": [{"type": "text", "text": value} for value in parameters]}
 			]
 		return self.send_whatsapp(phone_id, token, to, {"type": "template", "template": template})
 
-	def message_templates(self, waba_id: str, token: str) -> list[dict[str, Any]]:
+	def message_templates(self, waba_id: str, token: str) -> list[dict[str, object]]:
 		"""Every message template of a WhatsApp Business Account, all pages of them."""
-		templates: list[dict[str, Any]] = []
+		templates: list[dict[str, object]] = []
 		params = {"fields": ",".join(TEMPLATE_FIELDS), "limit": str(TEMPLATE_PAGE_SIZE)}
 		for _page in range(MAX_TEMPLATE_PAGES):
 			raw = self._call("GET", f"{waba_id}/message_templates", token, params=params)
-			if not isinstance(raw, dict):
+			if not is_object(raw):
 				break
 			result = _object(raw)
 			templates += _objects(result.get("data"))

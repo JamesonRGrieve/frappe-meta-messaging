@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+from typing import cast
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -51,8 +53,10 @@ class MetaChannel(Document):
 			if not value:
 				continue
 			if not frappe.db.exists("DocType", doctype):
-				frappe.throw(_("{0} needs CRM Multi Company installed").format(_(self.meta.get_label(field))))
-			if not frappe.db.exists(doctype, value):
+				frappe.throw(
+					_("{0} needs CRM Multi Company installed").format(_(cast("str", self.meta.get_label(field))))
+				)
+			if not frappe.db.exists(doctype, cast("str", value)):
 				frappe.throw(_("{0} {1} not found").format(_(doctype), value))
 
 	def check_whatsapp(self) -> None:
@@ -93,7 +97,9 @@ class MetaChannel(Document):
 					_("Page ID {0} doesn't match the CRM Facebook Page {1}").format(self.page_id, self.facebook_page)
 				)
 			if not self.page_name:
-				self.page_name = frappe.db.get_value("Facebook Page", self.facebook_page, "page_name")
+				self.page_name = cast(
+					"str | None", frappe.db.get_value("Facebook Page", self.facebook_page, "page_name")
+				)
 		if self.page_id and not self.page_id.isdigit():
 			if self.platform == WHATSAPP:
 				frappe.throw(_("Phone Number ID must be the number's numeric ID (not the phone number)"))

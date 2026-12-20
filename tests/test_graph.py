@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from typing import Any
 
 import pytest
 import requests
@@ -20,10 +19,10 @@ TOKEN = "page-token-secret"
 class Recorder:
 	def __init__(self, *responses: Response) -> None:
 		self.responses = list(responses)
-		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, Any] | None, float]] = []
+		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, object] | None, float]] = []
 
 	def __call__(
-		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, Any] | None, timeout: float
+		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, object] | None, timeout: float
 	) -> Response:
 		self.calls.append((method, url, dict(params), body, timeout))
 		return self.responses.pop(0)

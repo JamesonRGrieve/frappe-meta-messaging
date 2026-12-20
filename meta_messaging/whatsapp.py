@@ -9,7 +9,7 @@ unchanged. A send takes the values from the conversation's lead or deal, never f
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import frappe
 from frappe import _
@@ -36,7 +36,7 @@ def sync_templates(channel_name: str) -> int:
 	except GraphError as error:
 		frappe.throw(_("WhatsApp refused the template list: {0}").format(error.message))
 	mapped = {(row.template_name, row.language): row for row in channel.whatsapp_templates}
-	rows: list[dict[str, Any]] = []
+	rows: list[dict[str, object]] = []
 	for template in filter(None, map(sendable, listed)):
 		before = mapped.get((template.name, template.language))
 		keep = before is not None and before.parameter_count == template.parameter_count

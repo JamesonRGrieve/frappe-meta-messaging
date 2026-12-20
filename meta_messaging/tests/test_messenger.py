@@ -56,12 +56,12 @@ class Graph:
 
 	def __init__(self) -> None:
 		self.answers: list[Response] = []
-		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, Any] | None]] = []
+		self.calls: list[tuple[str, str, dict[str, str], Mapping[str, object] | None]] = []
 		self.files: dict[str, Download] = {}
 		self.download_headers: list[dict[str, str]] = []
 
 	def transport(
-		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, Any] | None, timeout: float
+		self, method: str, url: str, params: Mapping[str, str], body: Mapping[str, object] | None, timeout: float
 	) -> Response:
 		self.calls.append((method, url, dict(params), body))
 		if not self.answers:
@@ -102,7 +102,7 @@ def configure(doctype: str, **values: object) -> None:
 	frappe.clear_cache(doctype=doctype)
 
 
-def deliver(payload: dict[str, Any] | str) -> str:
+def deliver(payload: dict[str, object] | str) -> str:
 	"""A webhook body stored as the inbox's Inbound Event for Meta Channel and processed now."""
 	body = payload if isinstance(payload, str) else json.dumps(payload)
 	event = frappe.get_doc({"doctype": inbox.INBOUND_EVENT, "channel": common.CHANNEL, "payload": body})
@@ -198,7 +198,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"is_echo": True, "app_id": 26390203743090, "mid": mid, "text": text},
 		}
 
-	def processed(self, payload: dict[str, Any]) -> str:
+	def processed(self, payload: dict[str, object]) -> str:
 		name = deliver(payload)
 		state = event_state(name)
 		self.assertEqual(state["status"], "Processed", state["error"])
@@ -221,10 +221,10 @@ class TestMetaMessaging(IntegrationTestCase):
 		self.processed(self.payload(self.text_event("hello?", at=now_datetime() - timedelta(minutes=minutes_ago))))
 		return self.require()
 
-	def posts(self) -> list[Any]:
+	def posts(self) -> list[tuple[str, str, dict[str, str], Mapping[str, object] | None]]:
 		return [call for call in self.graph.calls if call[0] == "POST"]
 
-	def last_body(self) -> Mapping[str, Any]:
+	def last_body(self) -> Mapping[str, object]:
 		body = self.graph.calls[-1][3]
 		assert body is not None
 		return body

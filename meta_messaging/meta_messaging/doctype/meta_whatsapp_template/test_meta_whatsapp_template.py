@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -23,6 +23,9 @@ from meta_messaging.graph import Download, GraphClient, Response
 from meta_messaging.meta_messaging.doctype.meta_channel.meta_channel import MetaChannel
 from meta_messaging.tests import schema, test_messenger
 
+if TYPE_CHECKING:
+	from collections.abc import Mapping
+
 WABA_ID = "102290129340398"
 BODY = "Hi {{1}}, your quote is ready."
 
@@ -31,7 +34,7 @@ def seconds(at: datetime) -> str:
 	return str(test_messenger.ms(at) // 1000)
 
 
-def approved(name: str, body: str, language: str = "en_US") -> dict[str, Any]:
+def approved(name: str, body: str, language: str = "en_US") -> dict[str, object]:
 	return {
 		"name": name,
 		"language": language,
@@ -76,7 +79,7 @@ class TestWhatsApp(IntegrationTestCase):
 		)
 		return cast(MetaChannel, doc.insert(ignore_permissions=True))
 
-	def payload(self, phone_id: str | None = None, **value: object) -> dict[str, Any]:
+	def payload(self, phone_id: str | None = None, **value: object) -> dict[str, object]:
 		return {
 			"object": "whatsapp_business_account",
 			"entry": [
@@ -96,7 +99,7 @@ class TestWhatsApp(IntegrationTestCase):
 			],
 		}
 
-	def message(self, wamid: str, at: datetime | None = None, **part: object) -> dict[str, Any]:
+	def message(self, wamid: str, at: datetime | None = None, **part: object) -> dict[str, object]:
 		return {
 			"from": self.wa_id,
 			"id": wamid,
@@ -106,7 +109,7 @@ class TestWhatsApp(IntegrationTestCase):
 			**part,
 		}
 
-	def status(self, wamid: str, status: str, **extra: object) -> dict[str, Any]:
+	def status(self, wamid: str, status: str, **extra: object) -> dict[str, object]:
 		return {
 			"id": wamid,
 			"recipient_id": self.wa_id,
@@ -115,13 +118,13 @@ class TestWhatsApp(IntegrationTestCase):
 			**extra,
 		}
 
-	def deliver(self, payload: dict[str, Any]) -> str:
+	def deliver(self, payload: dict[str, object]) -> str:
 		name = test_messenger.deliver(payload)
 		stored = test_messenger.event_state(name)
 		self.assertEqual(stored["status"], "Processed", stored["error"])
 		return name
 
-	def row(self, doctype: str, filters: str | dict[str, Any], *fields: str) -> Any:
+	def row(self, doctype: str, filters: str | dict[str, object], *fields: str) -> Any:
 		found = frappe.db.get_value(doctype, filters, list(fields), as_dict=True)
 		assert found is not None
 		return found
@@ -160,7 +163,7 @@ class TestWhatsApp(IntegrationTestCase):
 		self.channel.save(ignore_permissions=True)
 		return str(self.channel.whatsapp_templates[-1].name)
 
-	def last_body(self) -> Any:
+	def last_body(self) -> Mapping[str, object]:
 		body = self.graph.calls[-1][3]
 		assert body is not None
 		return body

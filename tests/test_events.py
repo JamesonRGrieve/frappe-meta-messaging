@@ -2,8 +2,6 @@
 """Payload shapes follow Meta's Messenger webhook reference (messages, message_echoes,
 message_deliveries, message_reads)."""
 
-from typing import Any
-
 import pytest
 
 from meta_messaging.events import (
@@ -24,7 +22,7 @@ PAGE = "106708345432"
 PSID = "2209438295823758"
 
 
-def envelope(*events: object, key: str = "messaging", page: str = PAGE) -> dict[str, Any]:
+def envelope(*events: object, key: str = "messaging", page: str = PAGE) -> dict[str, object]:
 	return {"object": "page", "entry": [{"id": page, "time": 1458692752478, key: list(events)}]}
 
 
@@ -326,18 +324,18 @@ PHONE_ID = "106540352242922"
 WA_ID = "16505551234"
 
 
-def whatsapp(*changes: object) -> dict[str, Any]:
+def whatsapp(*changes: object) -> dict[str, object]:
 	return {"object": "whatsapp_business_account", "entry": [{"id": "102290129340398", "changes": list(changes)}]}
 
 
-def messages_change(**value: object) -> dict[str, Any]:
+def messages_change(**value: object) -> dict[str, object]:
 	return {
 		"field": "messages",
 		"value": {"messaging_product": "whatsapp", "metadata": {"phone_number_id": PHONE_ID}, **value},
 	}
 
 
-def wa_message(kind: str, **part: object) -> dict[str, Any]:
+def wa_message(kind: str, **part: object) -> dict[str, object]:
 	return {"from": WA_ID, "id": f"wamid.{kind}", "timestamp": "1603059201", "type": kind, **part}
 
 

@@ -2,14 +2,12 @@
 """Template shapes follow the WhatsApp Cloud API's message_templates list (name, language, category, status,
 parameter_format, components)."""
 
-from typing import Any
-
 import pytest
 
 from meta_messaging.templates import Template, fill, sendable
 
 
-def template(*components: object, **fields: object) -> dict[str, Any]:
+def template(*components: object, **fields: object) -> dict[str, object]:
 	return {
 		"name": "order_update",
 		"language": "en_US",
