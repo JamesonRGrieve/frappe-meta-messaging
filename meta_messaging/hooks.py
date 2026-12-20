@@ -10,9 +10,10 @@ app_description = (
 )
 app_email = "info@zephyrex.ca"
 app_license = "AGPL-3.0-or-later"
-app_version = _version
+app_version: str = _version
 
-required_apps = ["frappe", "crm", "conversations"]
+# The type is a comment because bench reads this line as text: it needs `required_apps = [`.
+required_apps = ["frappe", "crm", "conversations"]  # type: list[str]
 
 # Saving a doctype in developer mode rewrites its controller's typed field block.
 export_python_type_annotations = True
@@ -21,7 +22,7 @@ export_python_type_annotations = True
 # 2026-12-15): conversations, leads, Communications, Inbound Events and the Messages button are the inbox's; this
 # app receives Meta's webhooks and sends through the Graph API. One registration carries Messenger, Instagram and
 # WhatsApp: the platform is each conversation's.
-conversation_channels = [
+conversation_channels: list[dict[str, str]] = [
 	{
 		"doctype": "Meta Channel",
 		"label": "Meta",
@@ -33,7 +34,7 @@ conversation_channels = [
 	},
 ]
 
-scheduler_events = {
+scheduler_events: dict[str, list[str]] = {
 	# WhatsApp channels' approved templates (whatsapp.py).
 	"daily": ["meta_messaging.whatsapp.sync_all_templates"],
 }
