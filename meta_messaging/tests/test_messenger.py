@@ -14,7 +14,7 @@ import json
 import secrets
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -33,6 +33,9 @@ from meta_messaging import common, inbound, webhook
 from meta_messaging.events import MessageEvent, parse_payload
 from meta_messaging.graph import Download, GraphClient, Response
 from meta_messaging.signature import expected_signature
+
+if TYPE_CHECKING:
+	from frappe.model.document import Document
 
 APP_SECRET = "test-app-secret"
 VERIFY_TOKEN = "test-verify-token"
@@ -102,7 +105,7 @@ def configure(doctype: str, **values: object) -> None:
 	frappe.clear_cache(doctype=doctype)
 
 
-def deliver(payload: dict[str, object] | str) -> str:
+def deliver(payload: dict[str, Any] | str) -> str:
 	"""A webhook body stored as the inbox's Inbound Event for Meta Channel and processed now."""
 	body = payload if isinstance(payload, str) else json.dumps(payload)
 	event = frappe.get_doc({"doctype": inbox.INBOUND_EVENT, "channel": common.CHANNEL, "payload": body})
@@ -151,13 +154,14 @@ class TestMetaMessaging(IntegrationTestCase):
 		configure(common.SETTINGS, enabled=1, app_secret=APP_SECRET, verify_token=VERIFY_TOKEN, fetch_profiles=1)
 		configure(inbox.SETTINGS, enabled=1, create_leads=1, download_attachments=1, max_attachment_mb=1)
 		make_sales_user(SALES_USER, "Meta Sales")
-		cls.admin_address = frappe.db.get_value("User", "Administrator", "email")
+		admin = frappe.db.get_value("User", "Administrator", "email")
+		cls.admin_address: str | None = cast("str | None", admin)
 
 	def setUp(self) -> None:
 		self.graph: Graph = Graph()
 		common.set_graph_client(GraphClient(transport=self.graph.transport, downloader=self.graph.downloader))
 		self.page_id: str = new_id()
-		self.channel = frappe.get_doc(
+		self.channel: Document = frappe.get_doc(
 			{
 				"doctype": common.CHANNEL,
 				"page_id": self.page_id,
@@ -198,7 +202,7 @@ class TestMetaMessaging(IntegrationTestCase):
 			"message": {"is_echo": True, "app_id": 26390203743090, "mid": mid, "text": text},
 		}
 
-	def processed(self, payload: dict[str, object]) -> str:
+	def processed(self, payload: dict[str, Any]) -> str:
 		name = deliver(payload)
 		state = event_state(name)
 		self.assertEqual(state["status"], "Processed", state["error"])

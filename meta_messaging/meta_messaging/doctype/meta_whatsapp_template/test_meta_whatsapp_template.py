@@ -53,7 +53,7 @@ class TestWhatsApp(IntegrationTestCase):
 		test_messenger.make_sales_user(test_messenger.SALES_USER, "Meta Sales")
 
 	def setUp(self) -> None:
-		self.graph = test_messenger.Graph()
+		self.graph: test_messenger.Graph = test_messenger.Graph()
 		common.set_graph_client(GraphClient(transport=self.graph.transport, downloader=self.graph.downloader))
 		self.phone_id: str = test_messenger.new_id()
 		self.wa_id: str = test_messenger.new_id()
