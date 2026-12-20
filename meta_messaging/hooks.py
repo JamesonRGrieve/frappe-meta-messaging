@@ -12,8 +12,9 @@ app_email = "info@zephyrex.ca"
 app_license = "AGPL-3.0-or-later"
 app_version: str = _version
 
-# The type is a comment because bench reads this line as text: it needs `required_apps = [`.
-required_apps = ["frappe", "crm", "conversations"]  # type: list[str]
+# bench reads the assignment as text and needs `required_apps = [`, so the type is declared on its own line.
+required_apps: list[str]
+required_apps = ["frappe", "crm", "conversations"]
 
 # Saving a doctype in developer mode rewrites its controller's typed field block.
 export_python_type_annotations = True
