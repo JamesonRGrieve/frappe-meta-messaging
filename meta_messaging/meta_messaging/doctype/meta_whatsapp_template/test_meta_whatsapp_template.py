@@ -55,9 +55,9 @@ class TestWhatsApp(IntegrationTestCase):
 	def setUp(self) -> None:
 		self.graph = test_messenger.Graph()
 		common.set_graph_client(GraphClient(transport=self.graph.transport, downloader=self.graph.downloader))
-		self.phone_id = test_messenger.new_id()
-		self.wa_id = test_messenger.new_id()
-		self.channel = self.make_channel(self.phone_id, page_name="Northwind Sales")
+		self.phone_id: str = test_messenger.new_id()
+		self.wa_id: str = test_messenger.new_id()
+		self.channel: MetaChannel = self.make_channel(self.phone_id, page_name="Northwind Sales")
 
 	def tearDown(self) -> None:
 		common.set_graph_client(None)

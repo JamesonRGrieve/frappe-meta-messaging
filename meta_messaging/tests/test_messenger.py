@@ -154,9 +154,9 @@ class TestMetaMessaging(IntegrationTestCase):
 		cls.admin_address = frappe.db.get_value("User", "Administrator", "email")
 
 	def setUp(self) -> None:
-		self.graph = Graph()
+		self.graph: Graph = Graph()
 		common.set_graph_client(GraphClient(transport=self.graph.transport, downloader=self.graph.downloader))
-		self.page_id = new_id()
+		self.page_id: str = new_id()
 		self.channel = frappe.get_doc(
 			{
 				"doctype": common.CHANNEL,
@@ -166,7 +166,7 @@ class TestMetaMessaging(IntegrationTestCase):
 				"lead_owner": SALES_USER,
 			}
 		).insert(ignore_permissions=True)
-		self.psid = new_id()
+		self.psid: str = new_id()
 
 	def tearDown(self) -> None:
 		common.set_graph_client(None)
